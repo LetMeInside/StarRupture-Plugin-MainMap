@@ -66,10 +66,14 @@ All three features can be configured independently to suit your preferences.
 
 ## Requirements
 
-- [AlienX Mod Loader](https://www.nexusmods.com/starrupture/mods/89)
-- [MiniMap](https://www.nexusmods.com/starrupture/mods/150)
+- [AlienX Mod Loader](https://www.nexusmods.com/starrupture/mods/89) 1.25.0 or newer (plugin interface 78 or newer) for the complete MainMap and MiniMap installation.
+- [MiniMap](https://www.nexusmods.com/starrupture/mods/150) 1.3.4 or newer, with the Building Map Service ABI v1.
 
-Download the latest compatible releases of MainMap, MiniMap, and AlienX Mod Loader.
+MainMap itself requires ModLoader interface 73 (ModLoader 1.23.0 or newer). Its required MiniMap dependency requires interface 78 (ModLoader 1.25.0 or newer), so use ModLoader 1.25.0 or newer for the complete setup. MiniMap 1.3.4 is the minimum compatible release because it guarantees completed CPU images remain immutable; MiniMap 1.4.0 or newer is recommended for additional stability and shutdown improvements.
+
+MainMap uses MiniMap's separate Building Map Service ABI to obtain building imagery. MiniMap is a required dependency for building visualization and is installed separately; it is not included in the MainMap package. If MiniMap is missing or does not provide the compatible ABI, the building overlay is unavailable.
+
+Download compatible releases of MainMap, MiniMap, and AlienX Mod Loader.
 
 ## Installation
 
@@ -100,7 +104,7 @@ Together, they provide a more informative mapping experience for StarRupture, wh
 
 ## Source Code and License
 
-The source code of MainMap is available in the [MainMap GitHub repository](https://github.com/LetMeInside/StarRupture-Plugin-MainMap) under the MainMap Source Available License. See [LICENSE](LICENSE) for details.
+The source code of MainMap is available in the [MainMap GitHub repository](https://github.com/LetMeInside/StarRupture-Plugin-MainMap) under the MainMap Source Available License. See [LICENSE](LICENSE) for details. Copyright (c) 2026 Kian369 (LetMeInside on GitHub). All rights reserved.
 
 ## Contributions
 

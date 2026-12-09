@@ -50,7 +50,7 @@ static PluginInfo s_pluginInfo = {
     MAINMAP_VERSION_STRING,
     "Kian369",
     "Adds MiniMap building imagery to the in-game world map.",
-    PLUGIN_INTERFACE_VERSION,
+    PLUGIN_DECLARED_INTERFACE,
     MAINMAP_EXPORTS_TARGET,
     PLUGIN_GAME_BUILT_CL,
     PluginLoadSetting(PluginReload::RESTART) | PluginUnloadSetting(PluginReload::RESTART)

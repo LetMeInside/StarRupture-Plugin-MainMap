@@ -16,6 +16,15 @@
     <StarRuptureSDKConfigDir>$(StarRupturePluginSDKRoot)StarRupture SDK\Server\;$(StarRupturePluginSDKRoot)StarRupture SDK\Server\SDK\</StarRuptureSDKConfigDir>
   </PropertyGroup>
   <Import Project="$(StarRupturePluginSDKRoot)PluginGameBuild.props" />
+  <ItemDefinitionGroup>
+    <ClCompile><PreprocessorDefinitions>PLUGIN_NEEDS_INTERFACE=73;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+  </ItemDefinitionGroup>
+  <PropertyGroup>
+    <MainMapGameBuildCLIsValid>$([System.Text.RegularExpressions.Regex]::IsMatch('$(StarRuptureGameBuiltCL)', '^[1-9][0-9]*$'))</MainMapGameBuildCLIsValid>
+  </PropertyGroup>
+  <Target Name="ValidateMainMapGameBuildIdentity" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(MainMapGameBuildCLIsValid)' != 'True'" Text="MainMap requires a positive decimal StarRupture game-build CL. Provide PluginGameBuiltCL or valid SDK build_cl.txt metadata for the selected Game-SDK." />
+  </Target>
   <ItemDefinitionGroup Condition="'$(Configuration)' == 'Client Debug' Or '$(Configuration)' == 'Client Release'">
     <ClCompile><PreprocessorDefinitions>MODLOADER_CLIENT_BUILD;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
   </ItemDefinitionGroup>

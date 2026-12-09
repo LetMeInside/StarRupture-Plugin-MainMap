@@ -45,7 +45,7 @@ jobs:
       - name: Checkout StarRupture Plugin SDK
         uses: actions/checkout@v4
         with:
-          repository: AlienXAXS/StarRupture-Plugin-SDK
+          repository: StarRupture-ModLoader/StarRupture-Plugin-SDK
           path: plugin-sdk
           submodules: recursive
 
@@ -56,6 +56,7 @@ jobs:
           $requiredFiles = @(
             (Join-Path $sdkRoot "PluginGameBuild.props"),
             (Join-Path $sdkRoot "include\plugin_interface.h"),
+            (Join-Path $sdkRoot "StarRupture SDK\Client\build_cl.txt"),
             (Join-Path $sdkRoot "StarRupture SDK\Client\SDK\Basic.cpp")
           )
 
@@ -98,6 +99,53 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      - name: Validate declared ModLoader interface
+        shell: pwsh
+        run: |
+          $projectPropsPath = Join-Path $env:GITHUB_WORKSPACE "Src/MainMap.props"
+          $sdkInterfacePath = Join-Path $env:GITHUB_WORKSPACE "plugin-sdk/include/plugin_interface.h"
+          $projectProps = [xml](Get-Content -LiteralPath $projectPropsPath -Raw)
+          $definitions = @(
+            foreach ($definitionList in $projectProps.GetElementsByTagName("PreprocessorDefinitions")) {
+              foreach ($token in ($definitionList.InnerText -split ";")) {
+                $definition = $token.Trim()
+                if ($definition -match '^PLUGIN_NEEDS_INTERFACE(?:\b|=)') {
+                  $match = [regex]::Match($definition, '^PLUGIN_NEEDS_INTERFACE=(\d+)$')
+                  if (-not $match.Success) {
+                    throw "MainMap.props PLUGIN_NEEDS_INTERFACE must be a decimal integer."
+                  }
+                  $match.Groups[1].Value
+                }
+              }
+            }
+          )
+
+          if ($definitions.Count -ne 1) {
+            throw "MainMap.props must define PLUGIN_NEEDS_INTERFACE exactly once; found $($definitions.Count)."
+          }
+
+          $interface = 0
+          if ($definitions[0] -notmatch '^\d+$' -or -not [int]::TryParse($definitions[0], [ref]$interface)) {
+            throw "MainMap.props PLUGIN_NEEDS_INTERFACE must be a positive decimal integer."
+          }
+
+          $header = Get-Content -LiteralPath $sdkInterfacePath -Raw
+          $minMatches = [regex]::Matches($header, '(?m)^\s*#define\s+PLUGIN_INTERFACE_VERSION_MIN\s+(\d+)\s*$')
+          $maxMatches = [regex]::Matches($header, '(?m)^\s*#define\s+PLUGIN_INTERFACE_VERSION_MAX\s+(\d+)\s*$')
+          if ($minMatches.Count -ne 1 -or $maxMatches.Count -ne 1) {
+            throw "SDK interface header does not define one minimum and maximum interface version."
+          }
+
+          $sdkMin = [int]$minMatches[0].Groups[1].Value
+          $sdkMax = [int]$maxMatches[0].Groups[1].Value
+          if ($interface -lt $sdkMin -or $interface -gt $sdkMax) {
+            throw "MainMap interface $interface is outside SDK-supported range $sdkMin-$sdkMax."
+          }
+
+          "INTERFACE_VERSION_MIN=$interface" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "INTERFACE_VERSION_MAX=$sdkMax" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "MainMap interface requirement: $interface; SDK maximum: $sdkMax"
+
       - name: Extract source version
         shell: pwsh
         run: |
@@ -119,24 +167,6 @@ jobs:
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "VERSION_TAG=v$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "resource.h version: $version"
-
-      - name: Extract ModLoader interface version range
-        shell: pwsh
-        run: |
-          $interfaceHeader = Join-Path $env:GITHUB_WORKSPACE "plugin-sdk\include\plugin_interface.h"
-          $content = Get-Content $interfaceHeader -Raw
-          $minMatch = [regex]::Match($content, '#define\s+PLUGIN_INTERFACE_VERSION\s+(\d+)')
-          $maxMatch = [regex]::Match($content, '#define\s+PLUGIN_INTERFACE_VERSION_MAX\s+(\d+)')
-
-          if (-not ($minMatch.Success -and $maxMatch.Success)) {
-            throw "Could not determine ModLoader interface version range from $interfaceHeader"
-          }
-
-          $interfaceMin = $minMatch.Groups[1].Value
-          $interfaceMax = $maxMatch.Groups[1].Value
-          "INTERFACE_VERSION_MIN=$interfaceMin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "INTERFACE_VERSION_MAX=$interfaceMax" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Interface version range: $interfaceMin-$interfaceMax"
 
       - name: Build Client Release
         shell: pwsh
@@ -256,6 +286,10 @@ jobs:
               "Plugins/$env:PLUGIN_NAME.pdb",
               "Plugins/$env:PLUGIN_NAME.json"
             )
+            if ($archive.Entries.Count -ne $expectedEntries.Count) {
+              throw "Client ZIP contains $($archive.Entries.Count) entries; expected exactly $($expectedEntries.Count)."
+            }
+
             foreach ($entry in $expectedEntries) {
               $zipEntry = $archive.Entries | Where-Object { $_.FullName -eq $entry }
               if (-not $zipEntry) {
@@ -281,6 +315,22 @@ jobs:
             ${{ github.workspace }}/${{ env.PLUGIN_NAME }}-client-manifest.json
           if-no-files-found: error
 
+      - name: Validate release notes before publication
+        if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
+        shell: pwsh
+        run: |
+          $releaseNotesPath = Join-Path $env:GITHUB_WORKSPACE 'RELEASE_NOTES.md'
+          if (-not (Test-Path -LiteralPath $releaseNotesPath -PathType Leaf)) {
+            throw "Release notes file was not found: $releaseNotesPath"
+          }
+
+          $releaseNotes = [System.IO.File]::ReadAllText($releaseNotesPath, [System.Text.Encoding]::UTF8)
+          if ([string]::IsNullOrWhiteSpace($releaseNotes)) {
+            throw 'Release notes file is empty.'
+          }
+
+          Write-Host 'Release notes are present and nonempty.'
+
       - name: Create GitHub Release
         if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
         shell: pwsh
@@ -293,7 +343,185 @@ jobs:
             (Join-Path $root "$env:PLUGIN_NAME-client-manifest.json"),
             (Join-Path $root "$env:PLUGIN_NAME-Client-v$env:VERSION.zip")
           )
+          $releaseNotesPath = Join-Path $root 'RELEASE_NOTES.md'
 
           gh release create $env:VERSION_TAG @assets `
             --title "$env:PLUGIN_NAME $env:VERSION_TAG" `
-            --generate-notes
+            --notes-file $releaseNotesPath
+
+      - name: Upload Client build to Nexus Mods
+        if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
+        uses: Nexus-Mods/upload-action@main
+        with:
+          api_key: ${{ secrets.NEXUS_APIKEY }}
+          file_id: ${{ secrets.NEXUS_CLIENT_GROUP_ID }}
+          filename: ${{ github.workspace }}\${{ env.PLUGIN_NAME }}-Client-v${{ env.VERSION }}.zip
+          archive_existing_version: true
+          allow_mod_manager_download: true
+          update_mod_version: true
+          display_name: "${{ env.PLUGIN_NAME }} Client v${{ env.VERSION }}"
+          description: "Changelog: https://github.com/${{ github.repository }}/releases/tag/v${{ env.VERSION }}"
+          version: ${{ env.VERSION }}
+
+      - name: Update Nexus description and release changelog
+        if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        shell: pwsh
+        env:
+          NEXUS_APIKEY: ${{ secrets.NEXUS_APIKEY }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ env.VERSION_TAG }}
+          RELEASE_VERSION: ${{ env.VERSION }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $apiHeaders = @{ apikey = $env:NEXUS_APIKEY }
+          $descriptionPath = Join-Path $env:GITHUB_WORKSPACE 'nexus/description.bbcode'
+          $releaseNotesPath = Join-Path $env:GITHUB_WORKSPACE 'RELEASE_NOTES.md'
+          $description = $null
+          try {
+            $description = [System.IO.File]::ReadAllText($descriptionPath, [System.Text.Encoding]::UTF8)
+            if ([string]::IsNullOrWhiteSpace($description)) {
+              throw 'Nexus description file is empty.'
+            }
+
+            $description = $description.Replace('{{REPO}}', $env:REPOSITORY)
+            $description = $description.Replace('{{TAG}}', $env:RELEASE_TAG)
+            if ($description -match '\{\{[^{}]*\}\}') {
+              throw 'Nexus description contains unresolved template placeholders.'
+            }
+          } catch {
+            $reason = $_.Exception.Message -replace '\s+', ' '
+            Write-Host "::warning title=Nexus description not prepared::The archive was uploaded, but the Nexus main-page description may require a manual update. $reason"
+            $description = $null
+          }
+
+          $nexusChangelog = $null
+          try {
+            $releaseNotes = [System.IO.File]::ReadAllText($releaseNotesPath, [System.Text.Encoding]::UTF8).Trim()
+            if ([string]::IsNullOrWhiteSpace($releaseNotes)) {
+              throw 'Release notes file is empty.'
+            }
+
+            $formattedLines = foreach ($line in ($releaseNotes -split '\r?\n')) {
+              if ($line -match '^#{1,6}\s+(.*)$') {
+                $line = $Matches[1]
+              } elseif ($line -match '^\s*[-*+]\s+(.*)$') {
+                $line = "• $($Matches[1])"
+              }
+              $line = [regex]::Replace($line, '\*\*(.+?)\*\*', '$1')
+              $line = [regex]::Replace($line, '(?<!\*)\*([^*]+)\*(?!\*)', '$1')
+              $line = [regex]::Replace($line, '`([^`]+)`', '$1')
+              $line = [regex]::Replace($line, '\[([^\]]+)\]\(([^)]+)\)', '$1 ($2)')
+              $line
+            }
+
+            $nexusChangelog = ($formattedLines -join "`n").Trim()
+            if ([string]::IsNullOrWhiteSpace($nexusChangelog)) {
+              throw 'Release notes produced an empty Nexus changelog.'
+            }
+          } catch {
+            $reason = $_.Exception.Message -replace '\s+', ' '
+            Write-Host "::warning title=Nexus changelog not prepared::The archive was uploaded, but the release changelog may require a manual update. $reason"
+            $nexusChangelog = $null
+          }
+
+          if (-not $description -and -not $nexusChangelog) {
+            return
+          }
+
+          try {
+            $lookup = Invoke-RestMethod `
+              -Method Get `
+              -Uri 'https://api.nexusmods.com/v3/games/starrupture/mods/155' `
+              -Headers $apiHeaders `
+              -ContentType 'application/json; charset=utf-8'
+            $globalModId = [string]$lookup.data.id
+            if ($globalModId -notmatch '^[1-9]\d*$') {
+              throw 'Nexus API lookup did not return a valid global mod ID in data.id.'
+            }
+          } catch {
+            $reason = $_.Exception.Message -replace '\s+', ' '
+            Write-Host "::warning title=Nexus metadata unavailable::The MainMap archive was uploaded, but the description and changelog could not be updated. $reason"
+            return
+          }
+
+          if ($description) {
+            try {
+              $descriptionPayload = @{ description = $description } | ConvertTo-Json -Compress
+              $descriptionResponse = Invoke-WebRequest `
+                -Method Patch `
+                -Uri "https://api.nexusmods.com/v3/mods/$globalModId" `
+                -Headers $apiHeaders `
+                -ContentType 'application/json; charset=utf-8' `
+                -Body ([System.Text.Encoding]::UTF8.GetBytes($descriptionPayload))
+              if ([int]$descriptionResponse.StatusCode -ne 204) {
+                throw "Nexus description PATCH returned HTTP $($descriptionResponse.StatusCode); expected 204."
+              }
+              Write-Host 'Nexus description replaced (204).'
+            } catch {
+              $reason = $_.Exception.Message -replace '\s+', ' '
+              Write-Host "::warning title=Nexus description not updated::The MainMap archive was uploaded, but the main-page description may require a manual update. $reason"
+            }
+          }
+
+          if ($nexusChangelog) {
+            try {
+              $pageNumber = 1
+              $page = Invoke-RestMethod `
+                -Method Get `
+                -Uri "https://api.nexusmods.com/v3/mods/$globalModId/changelogs?page=$pageNumber&page_size=100" `
+                -Headers $apiHeaders `
+                -ContentType 'application/json; charset=utf-8'
+              if ($null -eq $page.meta -or $null -eq $page.meta.page_size -or $null -eq $page.meta.total_count) {
+                throw 'Nexus changelog lookup did not return pagination metadata.'
+              }
+
+              $pageSize = [int]$page.meta.page_size
+              $totalCount = [int]$page.meta.total_count
+              if ($pageSize -le 0 -or $totalCount -lt 0) {
+                throw 'Nexus changelog lookup returned invalid pagination metadata.'
+              }
+
+              $totalPages = [int][Math]::Ceiling($totalCount / [double]$pageSize)
+              $existingVersion = $null
+              while ($pageNumber -le $totalPages -and $null -eq $existingVersion) {
+                if ($pageNumber -gt 1) {
+                  $page = Invoke-RestMethod `
+                    -Method Get `
+                    -Uri "https://api.nexusmods.com/v3/mods/$globalModId/changelogs?page=$pageNumber&page_size=100" `
+                    -Headers $apiHeaders `
+                    -ContentType 'application/json; charset=utf-8'
+                }
+                foreach ($entry in @($page.data)) {
+                  if ($entry.version -eq $env:RELEASE_VERSION) {
+                    $existingVersion = $entry
+                    break
+                  }
+                }
+                $pageNumber++
+              }
+
+              if ($existingVersion) {
+                Write-Host "Nexus changelog version $env:RELEASE_VERSION already exists; skipping append."
+                return
+              }
+
+              $changelogPayload = @{
+                version = $env:RELEASE_VERSION
+                changelog = $nexusChangelog
+              } | ConvertTo-Json -Compress
+              $changelogResponse = Invoke-WebRequest `
+                -Method Post `
+                -Uri "https://api.nexusmods.com/v3/mods/$globalModId/changelogs" `
+                -Headers $apiHeaders `
+                -ContentType 'application/json; charset=utf-8' `
+                -Body ([System.Text.Encoding]::UTF8.GetBytes($changelogPayload))
+              if ([int]$changelogResponse.StatusCode -ne 201) {
+                throw "Nexus changelog POST returned HTTP $($changelogResponse.StatusCode); expected 201."
+              }
+              Write-Host "Nexus changelog published for version $env:RELEASE_VERSION (201)."
+            } catch {
+              $reason = $_.Exception.Message -replace '\s+', ' '
+              Write-Host "::warning title=Nexus changelog not updated::The MainMap archive was uploaded, but the release changelog could not be confirmed or updated. Check version $env:RELEASE_VERSION before retrying. $reason"
+            }
+          }
