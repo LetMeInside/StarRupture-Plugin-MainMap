@@ -65,7 +65,14 @@ namespace
     MainMapNative::TerrainCallback g_afterTerrainConstruct = nullptr;
     MainMapNative::TerrainDestructCallback g_beforeTerrainDestruct = nullptr;
     MainMapNative::MapMenuTickCallback g_beforeMapMenuTick = nullptr;
+#if defined(_DEBUG)
+    MainMapNative::MapMenuTickDiagnosticCallback g_beforeOriginalMapMenuTick = nullptr;
+    MainMapNative::MapMenuTickDiagnosticCallback g_afterMapMenuTick = nullptr;
+#endif
     MainMapNative::MapMenuDeactivatedCallback g_beforeMapMenuDeactivated = nullptr;
+#if defined(_DEBUG)
+    MainMapNative::MapMenuDeactivatedDiagnosticCallback g_afterMapMenuDeactivated = nullptr;
+#endif
 
     bool AdmitTerrainBoundary()
     {
@@ -97,7 +104,15 @@ namespace
         const auto original = g_functions.originalMapMenuNativeTick;
         if (AdmitTerrainBoundary() && g_beforeMapMenuTick)
             g_beforeMapMenuTick(menu, geometry, deltaTime);
+#if defined(_DEBUG)
+        if (AdmitTerrainBoundary() && g_beforeOriginalMapMenuTick)
+            g_beforeOriginalMapMenuTick(menu);
+#endif
         original(menu, geometry, deltaTime);
+#if defined(_DEBUG)
+        if (AdmitTerrainBoundary() && g_afterMapMenuTick)
+            g_afterMapMenuTick(menu);
+#endif
     }
 
     // Withdraws admitted menu ownership before CommonUI's original deactivation path.
@@ -107,6 +122,10 @@ namespace
         if (AdmitTerrainBoundary() && g_beforeMapMenuDeactivated)
             g_beforeMapMenuDeactivated(menu);
         original(menu);
+#if defined(_DEBUG)
+        if (AdmitTerrainBoundary() && g_afterMapMenuDeactivated)
+            g_afterMapMenuDeactivated(menu);
+#endif
     }
 
     bool IsGCAdmittedOnGameThread() noexcept
@@ -232,7 +251,10 @@ namespace MainMapNative
 
     bool InstallLifecycleHooks(IPluginSelf* self, TerrainCallback afterConstruct,
         TerrainDestructCallback beforeDestruct, MapMenuTickCallback beforeMenuTick,
-        MapMenuDeactivatedCallback beforeMenuDeactivated)
+        MapMenuDeactivatedCallback beforeMenuDeactivated,
+        MapMenuTickDiagnosticCallback beforeOriginalMenuTick,
+        MapMenuTickDiagnosticCallback afterMenuTick,
+        MapMenuDeactivatedDiagnosticCallback afterMenuDeactivated)
     {
         // Installation is native code patching through the loader, not UObject
         // access. PluginInit is its supported boundary while engine-ready waits
@@ -249,6 +271,15 @@ namespace MainMapNative
         g_beforeTerrainDestruct=beforeDestruct;
         g_beforeMapMenuTick=beforeMenuTick;
         g_beforeMapMenuDeactivated=beforeMenuDeactivated;
+#if defined(_DEBUG)
+        g_beforeOriginalMapMenuTick=beforeOriginalMenuTick;
+        g_afterMapMenuTick=afterMenuTick;
+        g_afterMapMenuDeactivated=afterMenuDeactivated;
+#else
+        (void)beforeOriginalMenuTick;
+        (void)afterMenuTick;
+        (void)afterMenuDeactivated;
+#endif
         g_terrainConstructHook=g_hooks->Install(reinterpret_cast<uintptr_t>(g_functions.terrainConstruct),
             reinterpret_cast<void*>(&TerrainConstructDetour),reinterpret_cast<void**>(&g_functions.originalTerrainConstruct));
         if(g_terrainConstructHook)
@@ -293,6 +324,11 @@ namespace MainMapNative
         g_beforeTerrainDestruct=nullptr;
         g_beforeMapMenuTick=nullptr;
         g_beforeMapMenuDeactivated=nullptr;
+#if defined(_DEBUG)
+        g_beforeOriginalMapMenuTick=nullptr;
+        g_afterMapMenuTick=nullptr;
+        g_afterMapMenuDeactivated=nullptr;
+#endif
         g_functions.originalTerrainConstruct=g_functions.originalTerrainDestruct=nullptr;
         g_functions.originalMapMenuNativeTick=nullptr;
         g_functions.originalMapMenuNativeOnDeactivated=nullptr;

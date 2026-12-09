@@ -57,6 +57,15 @@ namespace MainMapBuildingMap
         return SharedOwner().UpdateNativeFog(context, canvas, tree);
     }
 
+#if defined(_DEBUG)
+    /** Samples the process-lifetime presentation owner after native menu work. */
+    void BuildingMapPresentation::ReportNativeFogStateShared(const char* phase) noexcept
+    {
+        if (!MainMapNative::CanOperate() || !MainMapNative::IsGameThread()) return;
+        SharedOwner().ReportNativeFogState(phase, -1);
+    }
+#endif
+
     /** Detaches owned overlap images and releases the presentation owner through admitted operations. */
     bool BuildingMapPresentation::RetireShared(bool widgetDestructionStarted) noexcept
     {
@@ -144,6 +153,9 @@ namespace MainMapBuildingMap
         {
             if (!Retire(false)) return false;
         }
+#if defined(_DEBUG)
+        _diagnosticSourceSnapshotCurrent = sourceSnapshotCurrent;
+#endif
         epoch_ = context.epoch;
         if (!ReconcilePresentationGeometry(context, canvas, tree, targets)) return false;
         if (!sourceSnapshotCurrent || !materialResourcesReady)
@@ -264,7 +276,23 @@ namespace MainMapBuildingMap
             !std::isfinite(originX) || !std::isfinite(originY) || segmentWidth <= 0 || segmentHeight <= 0)
             return false;
         if (AreNativeSegmentAssociationsCurrent(terrain, data, terrainTree, context,
-            originX, originY, segmentWidth, segmentHeight)) return true;
+            originX, originY, segmentWidth, segmentHeight))
+        {
+#if defined(_DEBUG)
+            if (!_nativeAssociationReuseLogged)
+            {
+                LOG_INFO("MainMap diagnostics: native segment associations reused epoch=%llu count=%llu terrain=%p tree=%p canvas=%p",
+                    static_cast<unsigned long long>(context.epoch),
+                    static_cast<unsigned long long>(nativeSegments_.size()), terrain,
+                    terrainTree, terrainCanvas);
+                _nativeAssociationReuseLogged = true;
+            }
+#endif
+            return true;
+        }
+#if defined(_DEBUG)
+        _nativeAssociationReuseLogged = false;
+#endif
         rejectedSegmentIndex_ = -1;
         if (!RetireNativeSegmentAssociations()) return false;
         nativeSegments_.reserve(static_cast<std::size_t>(terrain->TerrainSegments.Num()));
@@ -285,6 +313,12 @@ namespace MainMapBuildingMap
         rejectedSegmentIndex_ = -1;
         LOG_INFO("MainMap Building Map: native segment associations=%llu",
             static_cast<unsigned long long>(nativeSegments_.size()));
+#if defined(_DEBUG)
+        LOG_INFO("MainMap diagnostics: native segment associations replaced epoch=%llu count=%llu terrain=%p tree=%p canvas=%p",
+            static_cast<unsigned long long>(context.epoch),
+            static_cast<unsigned long long>(nativeSegments_.size()), terrain,
+            terrainTree, terrainCanvas);
+#endif
         return true;
     }
 
@@ -391,10 +425,20 @@ namespace MainMapBuildingMap
             return true;
         }
 
+#if defined(_DEBUG)
+        ReportNativeFogState("before-hide-application", -1);
+#endif
+
         for (auto& association : nativeSegments_)
         {
             auto* object = association.fogImage.Get();
-            if (!IsLiveNativeFogImage(object)) return false;
+            if (!IsLiveNativeFogImage(object))
+            {
+#if defined(_DEBUG)
+                ReportNativeFogState("hide-application-failed", 0);
+#endif
+                return false;
+            }
             auto* image = static_cast<SDK::UImage*>(object);
             if (!association.hasOriginalFogVisibility)
             {
@@ -405,6 +449,9 @@ namespace MainMapBuildingMap
                 image->SetVisibility(SDK::ESlateVisibility::Hidden);
             if (image->GetVisibility() != SDK::ESlateVisibility::Hidden)
             {
+#if defined(_DEBUG)
+                ReportNativeFogState("hide-application-failed", 0);
+#endif
                 return false;
             }
         }
@@ -415,8 +462,65 @@ namespace MainMapBuildingMap
             LOG_INFO("MainMap: HideFoW=true applied to native fog images count=%llu",
                 static_cast<unsigned long long>(nativeSegments_.size()));
         }
+#if defined(_DEBUG)
+        ReportNativeFogState("after-hide-application", 1);
+#endif
         return true;
     }
+
+#if defined(_DEBUG)
+    /** Reports associated fog-image identities and visibility only after an observed change. */
+    void BuildingMapPresentation::ReportNativeFogState(const char* phase, int applyResult) noexcept
+    {
+        std::uint64_t identityHash = 1469598103934665603ull;
+        std::size_t visibleCount = 0;
+        std::size_t hiddenCount = 0;
+        for (const auto& association : nativeSegments_)
+        {
+            auto* object = association.fogImage.Get();
+            const auto identity = reinterpret_cast<std::uintptr_t>(object);
+            identityHash ^= static_cast<std::uint64_t>(identity);
+            identityHash *= 1099511628211ull;
+            if (!IsLiveNativeFogImage(object)) continue;
+            const auto visibility = static_cast<SDK::UImage*>(object)->GetVisibility();
+            if (visibility == SDK::ESlateVisibility::Hidden) ++hiddenCount;
+            else ++visibleCount;
+        }
+        const bool visibilityChanged = !_hasFogDiagnosticSample || identityHash != _lastFogIdentityHash ||
+            visibleCount != _lastFogVisibleCount || hiddenCount != _lastFogHiddenCount;
+        const bool resultChanged = applyResult >= 0 &&
+            (!_hasFogApplyResult || applyResult != _lastFogApplyResult);
+        if (!visibilityChanged && !resultChanged) return;
+        LOG_INFO("MainMap diagnostics: fog state phase=%s epoch=%llu segments=%llu identityHash=%016llX visible=%llu hidden=%llu hidePreference=%u applyResult=%d",
+            phase, static_cast<unsigned long long>(epoch_),
+            static_cast<unsigned long long>(nativeSegments_.size()),
+            static_cast<unsigned long long>(identityHash),
+            static_cast<unsigned long long>(visibleCount),
+            static_cast<unsigned long long>(hiddenCount),
+            static_cast<unsigned>(nativeFogPreference_), applyResult);
+        for (std::size_t index = 0; index < nativeSegments_.size(); ++index)
+        {
+            const auto& association = nativeSegments_[index];
+            auto* object = association.fogImage.Get();
+            if (!IsLiveNativeFogImage(object)) continue;
+            auto* image = static_cast<SDK::UImage*>(object);
+            LOG_INFO("MainMap diagnostics: fog image index=%llu image=%p segment=%p visibility=%u originalRecorded=%u originalVisibility=%u",
+                static_cast<unsigned long long>(index), object, association.segment.Get(),
+                static_cast<unsigned>(image->GetVisibility()),
+                static_cast<unsigned>(association.hasOriginalFogVisibility),
+                static_cast<unsigned>(association.originalFogVisibility));
+        }
+        _lastFogIdentityHash = identityHash;
+        _lastFogVisibleCount = visibleCount;
+        _lastFogHiddenCount = hiddenCount;
+        _hasFogDiagnosticSample = true;
+        if (applyResult >= 0)
+        {
+            _lastFogApplyResult = applyResult;
+            _hasFogApplyResult = true;
+        }
+    }
+#endif
 
     /** Restores every still-live fog image without dereferencing destroyed UObjects. */
     bool BuildingMapPresentation::RestoreNativeFogPresentation() noexcept
@@ -1200,20 +1304,80 @@ namespace MainMapBuildingMap
     void BuildingMapPresentation::ReportActiveOverlapCount() noexcept
     {
         std::size_t activeCount = 0;
+#if defined(_DEBUG)
+        std::size_t geometricCount = 0;
+#endif
         for (const auto& overlap : overlapImages_)
         {
+#if defined(_DEBUG)
+            if (overlap.geometryReady) ++geometricCount;
+#endif
             auto* imageObject = overlap.image.Get();
             if (!overlap.active || !imageObject || !imageObject->IsA(SDK::UImage::StaticClass())) continue;
             auto* image = static_cast<SDK::UImage*>(imageObject);
             if (image->Brush.ResourceObject && image->GetVisibility() == SDK::ESlateVisibility::HitTestInvisible)
                 ++activeCount;
         }
-        if (hasLoggedActiveOverlapCount_ && loggedActiveOverlapCount_ == activeCount) return;
-        LOG_INFO("MainMap Building Map: active overlap images=%llu",
-            static_cast<unsigned long long>(activeCount));
-        loggedActiveOverlapCount_ = activeCount;
-        hasLoggedActiveOverlapCount_ = true;
+        const bool activeCountChanged = !hasLoggedActiveOverlapCount_ ||
+            loggedActiveOverlapCount_ != activeCount;
+#if defined(_DEBUG)
+        if (!activeCountChanged && !_consumerDetailPending) return;
+#else
+        if (!activeCountChanged) return;
+#endif
+        if (activeCountChanged)
+            LOG_INFO("MainMap Building Map: active overlap images=%llu",
+                static_cast<unsigned long long>(activeCount));
+#if defined(_DEBUG)
+        ReportOverlapDiagnosticDetails(geometricCount, activeCount);
+        _consumerDetailPending = false;
+#endif
+        if (activeCountChanged)
+        {
+            loggedActiveOverlapCount_ = activeCount;
+            hasLoggedActiveOverlapCount_ = true;
+        }
     }
+
+#if defined(_DEBUG)
+    /** Reports clipped bounds and six-slot assignment state after consumer counts change. */
+    void BuildingMapPresentation::ReportOverlapDiagnosticDetails(
+        std::size_t geometricCount, std::size_t visibleAttachedCount) noexcept
+    {
+        MainMapBuildingLayer::WorldRect visibleWorld{};
+        const bool hasVisibleWorld = MainMapBuildingLayer::TryGetVisibleWorldRect(visibleWorld);
+        LOG_INFO("MainMap diagnostics: overlap consumers changed epoch=%llu geometric=%llu visibleAttached=%llu sourceSnapshotCurrent=%u clippedWorldValid=%u clippedWorld=(%.3f,%.3f)-(%.3f,%.3f)",
+            static_cast<unsigned long long>(epoch_),
+            static_cast<unsigned long long>(geometricCount),
+            static_cast<unsigned long long>(visibleAttachedCount),
+            static_cast<unsigned>(_diagnosticSourceSnapshotCurrent),
+            static_cast<unsigned>(hasVisibleWorld), visibleWorld.minX, visibleWorld.minY,
+            visibleWorld.maxX, visibleWorld.maxY);
+        for (std::size_t segmentIndex = 0; segmentIndex < nativeSegments_.size(); ++segmentIndex)
+        {
+            const auto& segment = nativeSegments_[segmentIndex];
+            LOG_INFO("MainMap diagnostics: overlap native segment index=%llu segment=%p grid=(%d,%d) bounds=(%.3f,%.3f)-(%.3f,%.3f) size=(%.3f,%.3f)",
+                static_cast<unsigned long long>(segmentIndex), segment.segment.Get(),
+                segment.gridX, segment.gridY, segment.bounds.minX, segment.bounds.minY,
+                segment.bounds.maxX, segment.bounds.maxY, nativeSegmentWidth_, nativeSegmentHeight_);
+        }
+        for (std::size_t slotIndex = 0; slotIndex < gridSlots_.size(); ++slotIndex)
+        {
+            const auto& slot = gridSlots_[slotIndex];
+            LOG_INFO("MainMap diagnostics: overlap target slot=%llu assigned=%u bounds=(%lld,%lld)-(%lld,%lld) generation=%llu candidateAssigned=%u candidateBounds=(%lld,%lld)-(%lld,%lld) candidateGeneration=%llu geometric=%llu visibleAttached=%llu sourceSnapshotCurrent=%u",
+                static_cast<unsigned long long>(slotIndex),
+                static_cast<unsigned>(slot.HasTargetIdentity), slot.TargetBounds.MinX,
+                slot.TargetBounds.MinY, slot.TargetBounds.MaxX, slot.TargetBounds.MaxY,
+                static_cast<unsigned long long>(slot.TargetAssignmentGeneration),
+                static_cast<unsigned>(slot.HasCandidateIdentity), slot.CandidateBounds.MinX,
+                slot.CandidateBounds.MinY, slot.CandidateBounds.MaxX, slot.CandidateBounds.MaxY,
+                static_cast<unsigned long long>(slot.CandidateAssignmentGeneration),
+                static_cast<unsigned long long>(slot.overlapMembers.size()),
+                static_cast<unsigned long long>(loggedConsumerCounts_[slotIndex]),
+                static_cast<unsigned>(_diagnosticSourceSnapshotCurrent));
+        }
+    }
+#endif
 
     /** Counts images that visibly reference one physical slot's shared presentation MID. */
     void BuildingMapPresentation::ReportTargetConsumerCount(std::size_t slotIndex) noexcept
@@ -1231,6 +1395,9 @@ namespace MainMapBuildingMap
                 image->GetVisibility() == SDK::ESlateVisibility::HitTestInvisible) ++consumerCount;
         }
         if (hasLoggedConsumerCount_[slotIndex] && loggedConsumerCounts_[slotIndex] == consumerCount) return;
+#if defined(_DEBUG)
+        _consumerDetailPending = true;
+#endif
         LOG_INFO("MainMap Building Map: target slot=%llu attached consumers=%llu",
             static_cast<unsigned long long>(slotIndex), static_cast<unsigned long long>(consumerCount));
         loggedConsumerCounts_[slotIndex] = consumerCount;

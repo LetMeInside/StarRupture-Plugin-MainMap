@@ -42,6 +42,27 @@ namespace
 #endif
     }
 
+    void ObserveMapMenuTickAfter(SDK::UObject* menu)
+    {
+#ifdef MODLOADER_CLIENT_BUILD
+        MainMapBuildingLayer::MapMenuNativeTickAfter(menu);
+#endif
+    }
+
+    void ObserveMapMenuTickBeforeOriginal(SDK::UObject* menu)
+    {
+#ifdef MODLOADER_CLIENT_BUILD
+        MainMapBuildingLayer::MapMenuNativeTickBeforeOriginal(menu);
+#endif
+    }
+
+    void ObserveMapMenuDeactivatedAfter(SDK::UObject* menu)
+    {
+#ifdef MODLOADER_CLIENT_BUILD
+        MainMapBuildingLayer::MapMenuNativeOnDeactivatedAfter(menu);
+#endif
+    }
+
     void OnWorldBeginPlay(SDK::UWorld* world)
     {
 #ifdef MODLOADER_CLIENT_BUILD
@@ -134,7 +155,9 @@ namespace MainMapRenderingProof
             return false;
         }
         if(!MainMapNative::InstallLifecycleHooks(g_self, ObserveTerrainConstruct,
-            ObserveTerrainDestruct, ObserveMapMenuTick, ObserveMapMenuDeactivated))
+            ObserveTerrainDestruct, ObserveMapMenuTick, ObserveMapMenuDeactivated,
+            ObserveMapMenuTickBeforeOriginal, ObserveMapMenuTickAfter,
+            ObserveMapMenuDeactivatedAfter))
             return false;
         world->RegisterOnBeforeWorldEndPlay(BeforeWorldEnd);
         world->RegisterOnWorldBeginPlay(OnWorldBeginPlay);

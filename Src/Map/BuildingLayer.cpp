@@ -1,6 +1,20 @@
 // Owns native terrain admission, clipped world geometry, and composite-grid presentation ordering.
 #include "BuildingLayer.h"
 #if defined(_DEBUG)
+        /** Holds borrowed identities and visibility predicates for one diagnostic sample only. */
+        struct MenuLifecycleSample final
+        {
+            SDK::UObject* world = nullptr;
+            SDK::UObject* terrain = nullptr;
+            SDK::UObject* menu = nullptr;
+            SDK::UObject* area = nullptr;
+            SDK::UObject* menuTree = nullptr;
+            SDK::UObject* terrainTree = nullptr;
+            SDK::UObject* canvas = nullptr;
+            unsigned predicateBits = 0;
+            bool presentationEligible = false;
+        };
+
 #include "BuildingMapGeometryDiagnostics.h"
 #endif
 #include "BuildingMapRemote.h"
@@ -37,6 +51,7 @@ namespace
     // Ignore 0.001% sampling noise while allowing gradual scale changes to accumulate.
     constexpr double kScaleChangeRelativeTolerance=1.0e-5;
     constexpr std::chrono::milliseconds kZoomSettleDuration{250};
+    bool IsInstance(SDK::UObject* object);
 
     struct Session final
     {
@@ -84,10 +99,119 @@ namespace
                 static_cast<unsigned long long>(remote.GetSourceObservationRevision()));
         }
 
+        /** Samples native menu identity and presentation predicates around original menu lifecycle calls. */
+        void ReportMenuLifecycle(SDK::UObject* object, const char* phase, bool force)
+        {
+            MenuLifecycleSample sample{};
+            if (!CaptureMenuLifecycleSample(object, sample)) return;
+            const std::uint64_t identityHash = HashMenuLifecycleIdentities(sample);
+            const bool changed = !_hasMenuLifecycleSample || identityHash != _menuLifecycleIdentityHash ||
+                sample.predicateBits != _menuLifecyclePredicateBits;
+            if (force || changed || _menuLifecycleSamples < 48) LogMenuLifecycleSample(sample, phase);
+            if ((sample.predicateBits & 1u) != 0 && !_lastMenuActive)
+            {
+                ++_menuOpening;
+                LOG_INFO("MainMap lifecycle: first active menu tick epoch=%llu opening=%llu menu=%p",
+                    static_cast<unsigned long long>(epoch),
+                    static_cast<unsigned long long>(_menuOpening), sample.menu);
+            }
+            _lastMenuActive = (sample.predicateBits & 1u) != 0;
+            _menuLifecycleIdentityHash = identityHash;
+            _menuLifecyclePredicateBits = sample.predicateBits;
+            _hasMenuLifecycleSample = true;
+            ++_menuLifecycleSamples;
+        }
+
+        /** Starts the next opening correlation after the original deactivation returns. */
+        void MarkNativeMenuDeactivated() noexcept
+        {
+            _lastMenuActive = false;
+        }
+
+        /** Captures only already-admitted native objects and never retains a borrowed pointer. */
+        bool CaptureMenuLifecycleSample(SDK::UObject* object, MenuLifecycleSample& sample)
+        {
+            if (!MainMapNative::IsGameThread() || !object || !IsInstance(object) ||
+                !object->IsA(SDK::UCrUW_MapMenu::StaticClass())) return false;
+            auto* menu = static_cast<SDK::UCrUW_MapMenu*>(object);
+            auto* areaObject = menu->MapMenuMapArea;
+            auto* menuTreeObject = menu->WidgetTree;
+            auto* terrainObject = this->terrain.Get();
+            auto* terrainWidget = terrainObject && IsInstance(terrainObject) &&
+                terrainObject->IsA(SDK::UCrUW_MapMenuTerrain::StaticClass())
+                ? static_cast<SDK::UCrUW_MapMenuTerrain*>(terrainObject) : nullptr;
+            auto* terrainTreeObject = terrainWidget ? terrainWidget->WidgetTree : nullptr;
+            auto* canvasObject = terrainWidget ? terrainWidget->CanvasPanelTerrain : nullptr;
+            auto* canvas = canvasObject && IsInstance(canvasObject) &&
+                canvasObject->IsA(SDK::UCanvasPanel::StaticClass())
+                ? static_cast<SDK::UCanvasPanel*>(canvasObject) : nullptr;
+            auto* area = areaObject && IsInstance(areaObject) &&
+                areaObject->IsA(SDK::UCrUW_MapMenuMapArea::StaticClass())
+                ? static_cast<SDK::UCrUW_MapMenuMapArea*>(areaObject) : nullptr;
+            const bool active = menu->IsActivated();
+            const bool menuVisible = menu->IsVisible();
+            const bool menuRendered = menu->IsRendered();
+            const bool areaVisible = area && area->IsVisible();
+            const bool areaRendered = area && area->IsRendered();
+            const bool terrainVisible = terrainWidget && terrainWidget->IsVisible();
+            const bool terrainRendered = terrainWidget && terrainWidget->IsRendered();
+            const bool canvasVisible = canvas && canvas->IsVisible();
+            const bool canvasRendered = canvas && canvas->IsRendered();
+            bool presentationEligible = false;
+            if (owningMenu.Get() == object)
+            {
+                MainMapBuildingLayer::ConsumerContext context{};
+                presentationEligible = MainMapBuildingLayer::TryGetConsumerContext(context);
+            }
+            sample = {world.Get(), terrainObject, object, areaObject, menuTreeObject,
+                terrainTreeObject, canvasObject, 0, presentationEligible};
+            sample.predicateBits = static_cast<unsigned>(active) |
+                (static_cast<unsigned>(menuVisible) << 1) | (static_cast<unsigned>(menuRendered) << 2) |
+                (static_cast<unsigned>(areaVisible) << 3) | (static_cast<unsigned>(areaRendered) << 4) |
+                (static_cast<unsigned>(terrainVisible) << 5) | (static_cast<unsigned>(terrainRendered) << 6) |
+                (static_cast<unsigned>(canvasVisible) << 7) | (static_cast<unsigned>(canvasRendered) << 8) |
+                (static_cast<unsigned>(presentationEligible) << 9);
+            return true;
+        }
+
+        /** Hashes borrowed identity values for bounded change detection without retaining UObject leases. */
+        std::uint64_t HashMenuLifecycleIdentities(const MenuLifecycleSample& sample) const noexcept
+        {
+            const SDK::UObject* identities[] = {sample.world, sample.terrain, sample.menu,
+                sample.area, sample.menuTree, sample.terrainTree, sample.canvas};
+            std::uint64_t identityHash = 1469598103934665603ull;
+            for (std::size_t index = 0; index < 7; ++index)
+            {
+                identityHash ^= reinterpret_cast<std::uintptr_t>(identities[index]);
+                identityHash *= 1099511628211ull;
+            }
+            return identityHash;
+        }
+
+        /** Emits pointer identities and predicates for one selected lifecycle sample. */
+        void LogMenuLifecycleSample(const MenuLifecycleSample& sample, const char* phase) const
+        {
+            const unsigned bits = sample.predicateBits;
+            LOG_INFO("MainMap lifecycle: phase=%s epoch=%llu opening=%llu world=%p terrain=%p menu=%p area=%p menuTree=%p terrainTree=%p canvas=%p active=%u menuVisible=%u menuRendered=%u areaVisible=%u areaRendered=%u terrainVisible=%u terrainRendered=%u canvasVisible=%u canvasRendered=%u presentationEligible=%u sample=%llu",
+                phase, static_cast<unsigned long long>(epoch),
+                static_cast<unsigned long long>(_menuOpening), sample.world, sample.terrain,
+                sample.menu, sample.area, sample.menuTree, sample.terrainTree, sample.canvas,
+                bits & 1u, (bits >> 1) & 1u, (bits >> 2) & 1u, (bits >> 3) & 1u,
+                (bits >> 4) & 1u, (bits >> 5) & 1u, (bits >> 6) & 1u,
+                (bits >> 7) & 1u, (bits >> 8) & 1u, (bits >> 9) & 1u,
+                static_cast<unsigned long long>(_menuLifecycleSamples));
+        }
+
     private:
         MainMapBuildingMap::BuildingMapRemote::Availability _lastAvailability{};
         MainMapBuildingMap::BuildingMapRemote::PollState _lastPoll{};
         bool _hadImages = false;
+        std::uint64_t _menuLifecycleIdentityHash = 0;
+        unsigned _menuLifecyclePredicateBits = 0;
+        std::uint64_t _menuLifecycleSamples = 0;
+        std::uint64_t _menuOpening = 0;
+        bool _hasMenuLifecycleSample = false;
+        bool _lastMenuActive = false;
 
     public:
 #endif
@@ -166,8 +290,6 @@ namespace
     bool FinitePoint(const Point& p) { return std::isfinite(p.x)&&std::isfinite(p.y); }
     bool Positive(const Rect& r)
     { return std::isfinite(r.minX)&&std::isfinite(r.minY)&&std::isfinite(r.maxX)&&std::isfinite(r.maxY)&&r.maxX>r.minX&&r.maxY>r.minY; }
-    bool IsInstance(SDK::UObject* object);
-
     bool GeometryRect(const SDK::FGeometry& geometry, Rect& out)
     {
         const auto size=SDK::USlateBlueprintLibrary::GetLocalSize(geometry);
@@ -908,8 +1030,38 @@ namespace MainMapBuildingLayer
         session.layout->Update(menu, expanded, allottedSize);
     }
 
+    /** Samples state immediately before the original menu tick, after MainMap's existing callback. */
+    void MapMenuNativeTickBeforeOriginal(SDK::UObject* object)
+    {
+#if defined(_DEBUG)
+        if (MainMapNative::IsGameThread() && g_session && !g_session->closing)
+            g_session->ReportMenuLifecycle(object, "before-native-tick", false);
+        MainMapBuildingMap::BuildingMapPresentation::ReportNativeFogStateShared(
+            "before-native-menu-tick");
+#else
+        (void)object;
+#endif
+    }
+
+    /** Samples native menu state after the original tick without changing presentation. */
+    void MapMenuNativeTickAfter(SDK::UObject* object)
+    {
+#if defined(_DEBUG)
+        if (MainMapNative::IsGameThread() && g_session && !g_session->closing)
+            g_session->ReportMenuLifecycle(object, "after-native-tick", false);
+        MainMapBuildingMap::BuildingMapPresentation::ReportNativeFogStateShared(
+            "after-native-menu-tick");
+#else
+        (void)object;
+#endif
+    }
+
     void MapMenuNativeOnDeactivated(SDK::UObject* object)
     {
+#if defined(_DEBUG)
+        if (MainMapNative::IsGameThread() && g_session && !g_session->closing)
+            g_session->ReportMenuLifecycle(object, "before-native-deactivation", true);
+#endif
         SDK::UCrUW_MapMenu* menu = nullptr;
         if (!MatchMenuToSession(object, menu, false))
             return;
@@ -937,6 +1089,27 @@ namespace MainMapBuildingLayer
         session.ResetProviderViewportState();
         if (session.layout && !session.layout->RestoreAndRelease())
             LOG_WARN("MainMap: map-menu deactivation deferred; native layout owners retained");
+    }
+
+    /** Records state after the original native deactivation has successfully returned. */
+    void MapMenuNativeOnDeactivatedAfter(SDK::UObject* object)
+    {
+#if defined(_DEBUG)
+        if (MainMapNative::IsGameThread())
+        {
+            LOG_INFO("MainMap lifecycle: native menu deactivation returned epoch=%llu menu=%p",
+                static_cast<unsigned long long>(g_session ? g_session->epoch : 0), object);
+        }
+        if (MainMapNative::IsGameThread() && g_session && !g_session->closing)
+            g_session->ReportMenuLifecycle(object, "deactivation-return", true);
+        if (MainMapNative::IsGameThread() && g_session &&
+            g_session->owningMenu.Get() == object)
+            g_session->MarkNativeMenuDeactivated();
+        MainMapBuildingMap::BuildingMapPresentation::ReportNativeFogStateShared(
+            "after-native-deactivation");
+#else
+        (void)object;
+#endif
     }
 
     void WorldBeginPlay(SDK::UWorld* world)
