@@ -209,6 +209,13 @@ namespace MainMapBuildingMap
         /** Commits CPU publication identity after verified target binding, geometry, and visibility. */
         void StoreGridPublication(std::size_t slotIndex,
             const BuildingMapTarget::CompositeTargetInfo& targetInfo) noexcept;
+#if defined(_DEBUG)
+        /** Records the current game-thread binding and optionally samples its overlap widgets. */
+        void ReportGridWidgetState(std::size_t slotIndex, const char* event, bool sampleOverlaps) noexcept;
+        /** Samples one bound widget and its native segment siblings for the current publication. */
+        void ReportOverlapWidgetState(const GridPresentationSlot& publication,
+            const OverlapImage& overlap, const char* event) const noexcept;
+#endif
         /** Releases unbound current, candidate, and retired target leases while preserving failures. */
         bool ReleaseGridSlotTargets(std::size_t slotIndex) noexcept;
         /** Retries an old target lease after its slot MID has stopped referencing that target. */
@@ -336,6 +343,7 @@ namespace MainMapBuildingMap
             std::uint64_t LastFailureAssignmentGeneration = 0;
             std::uint8_t LastFailureKind = 0;
             bool HasLastFailure = false;
+            bool _widgetSamplePending = false;
 #endif
         };
         /** Retains one native segment identity, geometry, and reversible fog visibility state. */

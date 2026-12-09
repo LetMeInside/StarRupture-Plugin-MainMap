@@ -940,7 +940,16 @@ namespace MainMapBuildingMap
             WithdrawGridSlot(slotIndex);
             return false;
         }
-        return IsGridTargetBound(slotIndex, target);
+        const bool bound = IsGridTargetBound(slotIndex, target);
+#if defined(_DEBUG)
+        auto& slot = gridSlots_[slotIndex];
+        if (bound && slot._widgetSamplePending)
+        {
+            slot._widgetSamplePending = false;
+            ReportGridWidgetState(slotIndex, "first-stationary", true);
+        }
+#endif
+        return bound;
     }
 
     /** Caches native parent identities for terrain reconstruction detection. */
@@ -1127,6 +1136,13 @@ namespace MainMapBuildingMap
         }
         if (!BindGridOverlapConsumers(slotIndex, targetInfo) || !ShowGridImage(slotIndex)) return false;
         StoreGridPublication(slotIndex, targetInfo);
+#if defined(_DEBUG)
+        const bool firstAttachment = retainedTarget != targetInfo.Target || targetAssignmentChanged;
+        if (firstAttachment)
+            slot._widgetSamplePending = true;
+        ReportGridWidgetState(slotIndex, firstAttachment ? "first-attachment" : "content-publication",
+            firstAttachment);
+#endif
         ReleaseRetiredGridTarget(slotIndex);
         return true;
     }
@@ -1424,6 +1440,58 @@ namespace MainMapBuildingMap
     }
 
 #if defined(_DEBUG)
+    /** Logs binding identity and samples each affected segment once at this lifecycle event. */
+    void BuildingMapPresentation::ReportGridWidgetState(
+        std::size_t slotIndex, const char* event, bool sampleOverlaps) noexcept
+    {
+        const auto& publication = gridSlots_[slotIndex];
+        auto* target = static_cast<SDK::UTextureRenderTarget2D*>(publication.target.Get());
+        LOG_INFO("MainMap grid binding: event=%s epoch=%llu slot=%llu assignment=%llu content=%llu target=%p mid=%p mid-target-matches=%u slate-paint=unobserved",
+            event, static_cast<unsigned long long>(publication.SessionEpoch),
+            static_cast<unsigned long long>(slotIndex),
+            static_cast<unsigned long long>(publication.AssignmentGeneration),
+            static_cast<unsigned long long>(publication.ContentGeneration), static_cast<void*>(target),
+            static_cast<void*>(publication.materialInstance.Get()),
+            IsGridTargetBound(slotIndex, target) ? 1u : 0u);
+        if (!sampleOverlaps) return;
+        for (const auto overlapIndex : publication.overlapMembers)
+            if (overlapIndex < overlapImages_.size())
+                ReportOverlapWidgetState(publication, overlapImages_[overlapIndex], event);
+    }
+
+    /** Reads cached widget geometry and native sibling order without invalidating Slate. */
+    void BuildingMapPresentation::ReportOverlapWidgetState(const GridPresentationSlot& publication,
+        const OverlapImage& overlap, const char* event) const noexcept
+    {
+        if (overlap.segmentIndex >= nativeSegments_.size()) return;
+        const auto& segment = nativeSegments_[overlap.segmentIndex];
+        auto* image = static_cast<SDK::UImage*>(overlap.image.Get());
+        auto* canvas = static_cast<SDK::UCanvasPanel*>(overlap.canvas.Get());
+        if (!image || !canvas || !image->Slot || !image->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass()))
+            return;
+        const auto* slot = static_cast<SDK::UCanvasPanelSlot*>(image->Slot);
+        const auto* terrainSlot = static_cast<SDK::UCanvasPanelSlot*>(segment.terrainImageSlot.Get());
+        const auto* fogSlot = static_cast<SDK::UCanvasPanelSlot*>(segment.fogImageSlot.Get());
+        const auto geometry = image->GetCachedGeometry();
+        const auto size = SDK::USlateBlueprintLibrary::GetLocalSize(geometry);
+        const auto origin = SDK::USlateBlueprintLibrary::LocalToAbsolute(geometry, {0, 0});
+        LOG_INFO("MainMap grid widget: event=%s epoch=%llu slot=%llu segment=%d,%d image=%p canvas=%p parent-matches=%u brush=%p visibility=%u rendered-predicate=%u opacity=%.3f image-alpha=%.3f tint-alpha=%.3f canvas-visibility=%u canvas-opacity=%.3f clipping=%u,%u cached=(%.2f,%.2f,%.2f,%.2f) order=(%d,%d,%d) z=(%d,%d,%d) uv=(%.4f,%.4f,%.4f,%.4f)",
+            event, static_cast<unsigned long long>(publication.SessionEpoch),
+            static_cast<unsigned long long>(overlap.targetSlot), segment.gridX, segment.gridY,
+            static_cast<void*>(image), static_cast<void*>(canvas), image->GetParent() == canvas ? 1u : 0u,
+            static_cast<void*>(image->Brush.ResourceObject), static_cast<unsigned>(image->GetVisibility()),
+            image->IsRendered() ? 1u : 0u, image->GetRenderOpacity(), image->ColorAndOpacity.A,
+            image->Brush.TintColor.SpecifiedColor.A,
+            static_cast<unsigned>(canvas->GetVisibility()), canvas->GetRenderOpacity(),
+            static_cast<unsigned>(image->GetClipping()), static_cast<unsigned>(canvas->GetClipping()),
+            origin.X, origin.Y, size.X, size.Y, canvas->GetChildIndex(image),
+            canvas->GetChildIndex(static_cast<SDK::UWidget*>(segment.terrainImage.Get())),
+            canvas->GetChildIndex(static_cast<SDK::UWidget*>(segment.fogImage.Get())),
+            slot->GetZOrder(), terrainSlot ? terrainSlot->GetZOrder() : 0,
+            fogSlot ? fogSlot->GetZOrder() : 0, image->Brush.UVRegion.Min.X,
+            image->Brush.UVRegion.Min.Y, image->Brush.UVRegion.Max.X, image->Brush.UVRegion.Max.Y);
+    }
+
     /** Logs a source-independent presentation failure only when its slot identity changes. */
     void BuildingMapPresentation::ReportGridFailure(std::size_t slotIndex,
         const BuildingMapGridPlanner::SlotAssignment& assignment,

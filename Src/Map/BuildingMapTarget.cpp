@@ -1171,11 +1171,17 @@ namespace MainMapBuildingMap
         std::uint32_t drawSubmissions, bool submitted, bool committed,
         const char* result) noexcept
     {
-        LOG_INFO("MainMap grid composite: result=%s epoch=%llu slot=%u N=%lld tile=%lld,%lld assignment=%llu section-draw-calls=%u canvas-submitted=%u cpu-committed=%u content-generation=%llu",
+        const auto slotIndex = assignment.PhysicalSlotIndex;
+        const auto* target = slotIndex < compositeTargets_.size()
+            ? static_cast<SDK::UTextureRenderTarget2D*>(compositeTargets_[slotIndex].Resources.RenderTarget.Get())
+            : nullptr;
+        LOG_INFO("MainMap grid composite: result=%s epoch=%llu slot=%u N=%lld tile=%lld,%lld assignment=%llu target=%p target-size=%dx%d target-format=%d section-draw-calls=%u canvas-submitted=%u cpu-committed=%u content-generation=%llu render-completion=unobserved",
             result ? result : "unknown", static_cast<unsigned long long>(assignment.SessionEpoch),
             assignment.PhysicalSlotIndex, static_cast<long long>(assignment.Tile.GroupingN),
             static_cast<long long>(assignment.Tile.X), static_cast<long long>(assignment.Tile.Y),
-            static_cast<unsigned long long>(assignment.AssignmentGeneration), drawSubmissions,
+            static_cast<unsigned long long>(assignment.AssignmentGeneration),
+            static_cast<const void*>(target), target ? target->SizeX : 0, target ? target->SizeY : 0,
+            target ? static_cast<int>(target->RenderTargetFormat) : -1, drawSubmissions,
             submitted ? 1u : 0u, committed ? 1u : 0u,
             static_cast<unsigned long long>(assignment.CommittedContentGeneration));
     }

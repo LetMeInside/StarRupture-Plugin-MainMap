@@ -45,6 +45,18 @@ namespace MainMapBuildingLayout
         return object == nullptr;
     }
 
+    /** Detects irreversible destruction without invoking methods on the slot. */
+    bool BuildingMapLayout::IsBeingDestroyed(SDK::UObject* object)
+    {
+        const auto destroyed = SDK::EObjectFlags::BeginDestroyed | SDK::EObjectFlags::FinishDestroyed;
+        for (int depth = 0; object && depth < 32; ++depth, object = object->Outer)
+        {
+            if ((static_cast<unsigned>(object->Flags) & static_cast<unsigned>(destroyed)) != 0)
+                return true;
+        }
+        return false;
+    }
+
     /** Names a missing object, terminating outer, or invalid outer chain for failure logs. */
     const char* BuildingMapLayout::GetObjectFailure(SDK::UObject* object)
     {
@@ -404,9 +416,11 @@ namespace MainMapBuildingLayout
             WriteSize(widgets.buttonsSlot, buttons_, plan.buttonsSize);
     }
 
-    /** Restores the owned fields of one slot without replacing unrelated properties. */
+    /** Restores live slot fields. Destroying slots have no layout left to restore. */
     bool BuildingMapLayout::RestoreSlot(SDK::UCanvasPanelSlot* slot, SlotState& state)
     {
+        if (IsBeingDestroyed(slot))
+            return true;
         if (!IsLiveObject(slot) || !IsLiveObject(state.widget) || slot->Content != state.widget)
         {
             if (reportRestoreDiagnostics_)
@@ -526,10 +540,12 @@ namespace MainMapBuildingLayout
         return restored;
     }
 
-    /** Restores root alignments and reports conflicts or setter readback failures. */
+    /** Restores live root alignments and reports conflicts or setter readback failures. */
     bool BuildingMapLayout::RestoreRootAlignment()
     {
         auto* rootSlot = static_cast<SDK::UOverlaySlot*>(canvasRootSlot_.Get());
+        if (IsBeingDestroyed(rootSlot))
+            return true;
         if (!IsLiveObject(rootSlot))
         {
             if (reportRestoreDiagnostics_)
@@ -664,6 +680,10 @@ namespace MainMapBuildingLayout
         const SDK::FVector2D expectedMapSize = map_.applied.size;
         if (SamePoint(liveSize, settlingSize_) && SamePoint(mapSize, expectedMapSize))
         {
+#if defined(_DEBUG)
+            LOG_INFO("MainMap expanded layout: event=settled menu=%p map-size=(%.2f,%.2f)",
+                static_cast<void*>(menu), mapSize.X, mapSize.Y);
+#endif
             waitingForSlate_ = false;
             lastAvailable_ = liveSize;
             expanded_ = true;
@@ -674,6 +694,11 @@ namespace MainMapBuildingLayout
 
         failedMenu_ = menu;
         const bool restored = Restore();
+#if defined(_DEBUG)
+        LOG_INFO("MainMap expanded layout: event=settlement-timeout menu=%p map-size=(%.2f,%.2f) expected=(%.2f,%.2f) restored=%u",
+            static_cast<void*>(menu), mapSize.X, mapSize.Y, expectedMapSize.X, expectedMapSize.Y,
+            restored ? 1u : 0u);
+#endif
         expanded_ = false;
         waitingForSlate_ = false;
         if (!restored)
@@ -717,6 +742,10 @@ namespace MainMapBuildingLayout
         }
 
         settlingSize_ = plan.available;
+#if defined(_DEBUG)
+        LOG_INFO("MainMap expanded layout: event=applied menu=%p allotted=(%.2f,%.2f) expected-map=(%.2f,%.2f)",
+            static_cast<void*>(menu), liveSize.X, liveSize.Y, plan.mapSize.X, plan.mapSize.Y);
+#endif
         if (!settlementAlreadyPending)
             settlementDeadline_ = std::chrono::steady_clock::now() + kSlateSettlement;
         waitingForSlate_ = true;

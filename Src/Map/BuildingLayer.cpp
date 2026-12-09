@@ -61,6 +61,36 @@ namespace
         uint64_t diagnosticCleanupDeferrals=0;
         const char* closingReason=nullptr;
 
+#if defined(_DEBUG)
+        /** Logs provider and first-image readiness changes against this native map area. */
+        void ObserveBuildingReadiness(const MainMapBuildingMap::BuildingMapRemote& remote, bool opened)
+        {
+            const auto availability = remote.GetAvailability();
+            const auto poll = remote.GetPollState();
+            const bool hasImages = !remote.Images().empty();
+            if (!opened && availability == _lastAvailability && poll == _lastPoll && hasImages == _hadImages)
+                return;
+            _lastAvailability = availability;
+            _lastPoll = poll;
+            _hadImages = hasImages;
+            const auto* menu = static_cast<SDK::UCrUW_MapMenu*>(owningMenu.Get());
+            LOG_INFO("MainMap: BuildingMap external readiness epoch=%llu world=%p menu=%p area=%p opened=%u availability=%u poll=%u images=%llu noImage=%llu sourceRevision=%llu",
+                static_cast<unsigned long long>(epoch), static_cast<void*>(world.Get()),
+                static_cast<const void*>(menu), static_cast<void*>(menu->MapMenuMapArea),
+                static_cast<unsigned>(opened),
+                static_cast<unsigned>(availability), static_cast<unsigned>(poll),
+                static_cast<unsigned long long>(remote.Images().size()),
+                static_cast<unsigned long long>(remote.NoImageSections().size()),
+                static_cast<unsigned long long>(remote.GetSourceObservationRevision()));
+        }
+
+    private:
+        MainMapBuildingMap::BuildingMapRemote::Availability _lastAvailability{};
+        MainMapBuildingMap::BuildingMapRemote::PollState _lastPoll{};
+        bool _hadImages = false;
+
+    public:
+#endif
         /** Retires current presentation and preserves completion until a later presentation update begins. */
         bool RetirePresentation()
         {
@@ -786,6 +816,8 @@ namespace MainMapBuildingLayer
             BUILDING_MAP_ABI_SCHEDULING_PREFERENCE_INTERACTIVE);
 #if defined(_DEBUG)
         MainMapBuildingMap::BuildingMapTimingDiagnostics::Record("building-map.remote-update", providerStarted);
+        session.ObserveBuildingReadiness(g_buildingMapRemote,
+            viewportUpdate == MainMapBuildingMap::BuildingMapRemote::ViewportUpdateResult::Opened);
 #endif
         if (viewportUpdate==MainMapBuildingMap::BuildingMapRemote::ViewportUpdateResult::Opened ||
             viewportUpdate==MainMapBuildingMap::BuildingMapRemote::ViewportUpdateResult::Updated)

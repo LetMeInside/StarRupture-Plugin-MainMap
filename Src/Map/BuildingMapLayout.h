@@ -91,6 +91,9 @@ namespace MainMapBuildingLayout
         /** Rejects invalid or terminating native objects before typed access. */
         static bool IsLiveObject(SDK::UObject* object);
 
+        /** Checks whether a slot or its owning outer has started native destruction. */
+        static bool IsBeingDestroyed(SDK::UObject* object);
+
         /** Identifies why a retained native object cannot be safely accessed. */
         static const char* GetObjectFailure(SDK::UObject* object);
 
