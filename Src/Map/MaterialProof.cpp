@@ -3,6 +3,7 @@
 #include "plugin.h"
 #include "Engine_classes.hpp"
 #include <string>
+#include "Native/RuntimeLayout.h"
 
 namespace MainMapProof
 {
@@ -26,8 +27,8 @@ namespace MainMapProof
             LOG_ERROR("MainMap diagnostics: material retention failed path=%s object=%p",path,object);
             return nullptr;
         }
-        const std::string loadedPath=object->Outer ?
-            object->Outer->Name.GetRawString()+"."+object->Name.GetRawString() : "";
+        const std::string loadedPath=MainMapLayout::Read(MainMapLayout::OuterPrivate, object) ?
+            MainMapLayout::Read(MainMapLayout::OuterPrivate, object)->Name.GetRawString()+"."+object->Name.GetRawString() : "";
         if (!object->IsA(SDK::UMaterial::StaticClass()) || loadedPath!=path)
         {
             LOG_ERROR("MainMap diagnostics: material identity validation failed path=%s actual=%s isUMaterial=%u",

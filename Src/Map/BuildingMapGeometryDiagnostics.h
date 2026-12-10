@@ -4,6 +4,7 @@
 
 #if defined(_DEBUG)
 #include "BuildingLayer.h"
+#include "Native/RuntimeLayout.h"
 #include "Native/NativeApi.h"
 #include "ChimeraUI_classes.hpp"
 #include "UMG_classes.hpp"
@@ -125,8 +126,10 @@ namespace MainMapBuildingMap
                 {static_cast<float>(coordinates[0]), static_cast<float>(coordinates[1])}, &first, &unused);
             SDK::USlateBlueprintLibrary::LocalToViewport(context.world, geometry,
                 {static_cast<float>(coordinates[2]), static_cast<float>(coordinates[3])}, &end, &unused);
-            const double measured[13] = {output.X, output.Y, scale, first.X, first.Y,
-                std::abs(end.X-first.X), std::abs(end.Y-first.Y),
+            const double measured[13] = {MainMapLayout::X(output), MainMapLayout::Y(output), scale,
+                MainMapLayout::X(first), MainMapLayout::Y(first),
+                std::abs(MainMapLayout::X(end) - MainMapLayout::X(first)),
+                std::abs(MainMapLayout::Y(end) - MainMapLayout::Y(first)),
                 rect.minX, rect.minY, rect.maxX-rect.minX, rect.maxY-rect.minY, span/4.0, span};
             for (unsigned index = 0; index < 13; ++index)
                 if (!std::isfinite(measured[index]) || (index != 7 && index != 8 && measured[index] <= 0)) return false;

@@ -16,6 +16,7 @@
 #include <new>
 #include <utility>
 #include <algorithm>
+#include "Native/RuntimeLayout.h"
 
 namespace MainMapBuildingMap
 {
@@ -208,10 +209,11 @@ namespace MainMapBuildingMap
             if (!WithdrawAllGridSlots()) return false;
             if (!nativeAssociationFailureLogged_)
             {
-                auto* terrainObject = tree->Outer;
+                auto* terrainObject = MainMapLayout::Read(MainMapLayout::OuterPrivate, tree);
                 std::int32_t count = -1;
                 if (terrainObject && terrainObject->IsA(SDK::UCrUW_MapMenuTerrain::StaticClass()))
-                    count = static_cast<SDK::UCrUW_MapMenuTerrain*>(terrainObject)->TerrainSegments.Num();
+                    count = MainMapLayout::Read(MainMapLayout::TerrainSegments,
+                        static_cast<SDK::UCrUW_MapMenuTerrain*>(terrainObject)).Num();
                 LOG_ERROR("MainMap Building Map: native segment association rejected terrain=%p count=%d segment=%d",
                     terrainObject, count, rejectedSegmentIndex_);
                 nativeAssociationFailureLogged_ = true;
@@ -259,19 +261,21 @@ namespace MainMapBuildingMap
         const MainMapBuildingLayer::ConsumerContext& context,
         SDK::UCanvasPanel* terrainCanvas, SDK::UWidgetTree* terrainTree)
     {
-        auto* terrainObject = terrainTree ? terrainTree->Outer : nullptr;
+        auto* terrainObject = terrainTree ? MainMapLayout::Read(MainMapLayout::OuterPrivate, terrainTree) : nullptr;
         auto* settings = SDK::UCrMapMenuDevSettings::GetDefaultObj();
-        auto* data = settings ? settings->TerrainData.Get() : nullptr;
+        SDK::UCrMapMenuTerrainData* data = settings ? MainMapLayout::Read(MainMapLayout::TerrainData, settings).Get() : nullptr;
         if (!terrainObject || !terrainObject->IsA(SDK::UCrUW_MapMenuTerrain::StaticClass()) ||
             !data || !data->IsA(SDK::UCrMapMenuTerrainData::StaticClass())) return false;
         auto* terrain = static_cast<SDK::UCrUW_MapMenuTerrain*>(terrainObject);
-        const double originX = data->MapTerrainTopLeftPivotPoint.X;
-        const double originY = data->MapTerrainTopLeftPivotPoint.Y;
-        const double segmentWidth = data->MapTerrainSegmentSize.X;
-        const double segmentHeight = data->MapTerrainSegmentSize.Y;
-        if (terrain->WidgetTree != terrainTree || terrain->CanvasPanelTerrain != terrainCanvas ||
-            data->TerrainSegmentsData.Num() != terrain->TerrainSegments.Num() ||
-            terrain->TerrainSegments.Num() <= 0 || terrain->TerrainSegments.Num() > 36 ||
+        const auto& terrainOrigin = MainMapLayout::Read(MainMapLayout::MapTerrainTopLeftPivotPoint, data);
+        const auto& terrainSize = MainMapLayout::Read(MainMapLayout::MapTerrainSegmentSize, data);
+        const double originX = MainMapLayout::Read(MainMapLayout::Vector3fX, &terrainOrigin);
+        const double originY = MainMapLayout::Read(MainMapLayout::Vector3fY, &terrainOrigin);
+        const double segmentWidth = MainMapLayout::Read(MainMapLayout::Vector3fX, &terrainSize);
+        const double segmentHeight = MainMapLayout::Read(MainMapLayout::Vector3fY, &terrainSize);
+        if (MainMapLayout::Read(MainMapLayout::UserWidgetTree, terrain) != terrainTree || MainMapLayout::Read(MainMapLayout::CanvasPanelTerrain, terrain) != terrainCanvas ||
+            MainMapLayout::Read(MainMapLayout::TerrainSegmentsData, data).Num() != MainMapLayout::Read(MainMapLayout::TerrainSegments, terrain).Num() ||
+            MainMapLayout::Read(MainMapLayout::TerrainSegments, terrain).Num() <= 0 || MainMapLayout::Read(MainMapLayout::TerrainSegments, terrain).Num() > 36 ||
             context.epoch != epoch_ || context.originX != originX || context.originY != originY ||
             !std::isfinite(originX) || !std::isfinite(originY) || segmentWidth <= 0 || segmentHeight <= 0)
             return false;
@@ -295,10 +299,10 @@ namespace MainMapBuildingMap
 #endif
         rejectedSegmentIndex_ = -1;
         if (!RetireNativeSegmentAssociations()) return false;
-        nativeSegments_.reserve(static_cast<std::size_t>(terrain->TerrainSegments.Num()));
-        for (std::int32_t i = 0; i < terrain->TerrainSegments.Num(); ++i)
+        nativeSegments_.reserve(static_cast<std::size_t>(MainMapLayout::Read(MainMapLayout::TerrainSegments, terrain).Num()));
+        for (std::int32_t i = 0; i < MainMapLayout::Read(MainMapLayout::TerrainSegments, terrain).Num(); ++i)
         {
-            auto* segment = terrain->TerrainSegments[i];
+            auto* segment = MainMapLayout::Read(MainMapLayout::TerrainSegments, terrain)[i];
             if (!segment || !TryAssociateNativeSegment(segment, terrainCanvas, data,
                 originX, originY, segmentWidth, segmentHeight, nativeSegments_))
             {
@@ -328,44 +332,44 @@ namespace MainMapBuildingMap
         SDK::UWidgetTree* tree, const MainMapBuildingLayer::ConsumerContext& context,
         double originX, double originY, double segmentWidth, double segmentHeight) const
     {
-        if (nativeSegments_.size() != static_cast<std::size_t>(terrain->TerrainSegments.Num()) ||
+        if (nativeSegments_.size() != static_cast<std::size_t>(MainMapLayout::Read(MainMapLayout::TerrainSegments, terrain).Num()) ||
             lastGridTreeIdentity_ != reinterpret_cast<std::uintptr_t>(tree) ||
             context.originX != originX || context.originY != originY ||
             nativeSegmentWidth_ != segmentWidth || nativeSegmentHeight_ != segmentHeight) return false;
-        for (std::int32_t i = 0; i < terrain->TerrainSegments.Num(); ++i)
+        for (std::int32_t i = 0; i < MainMapLayout::Read(MainMapLayout::TerrainSegments, terrain).Num(); ++i)
         {
-            auto* segment = terrain->TerrainSegments[i];
+            auto* segment = MainMapLayout::Read(MainMapLayout::TerrainSegments, terrain)[i];
             const NativeSegmentAssociation* associationForSegment = nullptr;
             for (const auto& association : nativeSegments_)
                 if (association.segment.Get() == segment) associationForSegment = &association;
-            if (!associationForSegment || !segment || !segment->ImageTerrain || !segment->ImageFow ||
-                !segment->ImageTerrain->Slot || !segment->ImageFow->Slot ||
-                !segment->ImageTerrain->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass()) ||
-                !segment->ImageFow->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass()) ||
-                segment->ImageTerrain->GetParent() != segment->ImageFow->GetParent() ||
-                !segment->ImageTerrain->GetParent() ||
-                !segment->ImageTerrain->GetParent()->IsA(SDK::UCanvasPanel::StaticClass()) ||
-                segment->GetParent() != terrain->CanvasPanelTerrain) return false;
-            if (associationForSegment->canvas.Get() != segment->ImageTerrain->GetParent()) return false;
-            if (associationForSegment->terrainImage.Get() != segment->ImageTerrain ||
-                associationForSegment->fogImage.Get() != segment->ImageFow ||
-                associationForSegment->segmentTree.Get() != segment->WidgetTree ||
-                associationForSegment->segmentSlot.Get() != segment->Slot ||
-                associationForSegment->terrainImageSlot.Get() != segment->ImageTerrain->Slot ||
-                associationForSegment->fogImageSlot.Get() != segment->ImageFow->Slot) return false;
-            if (!segment->Slot || !segment->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass())) return false;
-            auto* segmentSlot = static_cast<SDK::UCanvasPanelSlot*>(segment->Slot);
+            if (!associationForSegment || !segment || !MainMapLayout::Read(MainMapLayout::ImageTerrain, segment) || !MainMapLayout::Read(MainMapLayout::ImageFow, segment) ||
+                !MainMapLayout::Read(MainMapLayout::WidgetSlot, MainMapLayout::Read(MainMapLayout::ImageTerrain, segment)) || !MainMapLayout::Read(MainMapLayout::WidgetSlot, MainMapLayout::Read(MainMapLayout::ImageFow, segment)) ||
+                !MainMapLayout::Read(MainMapLayout::WidgetSlot, MainMapLayout::Read(MainMapLayout::ImageTerrain, segment))->IsA(SDK::UCanvasPanelSlot::StaticClass()) ||
+                !MainMapLayout::Read(MainMapLayout::WidgetSlot, MainMapLayout::Read(MainMapLayout::ImageFow, segment))->IsA(SDK::UCanvasPanelSlot::StaticClass()) ||
+                MainMapLayout::Read(MainMapLayout::ImageTerrain, segment)->GetParent() != MainMapLayout::Read(MainMapLayout::ImageFow, segment)->GetParent() ||
+                !MainMapLayout::Read(MainMapLayout::ImageTerrain, segment)->GetParent() ||
+                !MainMapLayout::Read(MainMapLayout::ImageTerrain, segment)->GetParent()->IsA(SDK::UCanvasPanel::StaticClass()) ||
+                segment->GetParent() != MainMapLayout::Read(MainMapLayout::CanvasPanelTerrain, terrain)) return false;
+            if (associationForSegment->canvas.Get() != MainMapLayout::Read(MainMapLayout::ImageTerrain, segment)->GetParent()) return false;
+            if (associationForSegment->terrainImage.Get() != MainMapLayout::Read(MainMapLayout::ImageTerrain, segment) ||
+                associationForSegment->fogImage.Get() != MainMapLayout::Read(MainMapLayout::ImageFow, segment) ||
+                associationForSegment->segmentTree.Get() != MainMapLayout::Read(MainMapLayout::UserWidgetTree, segment) ||
+                associationForSegment->segmentSlot.Get() != MainMapLayout::Read(MainMapLayout::WidgetSlot, segment) ||
+                associationForSegment->terrainImageSlot.Get() != MainMapLayout::Read(MainMapLayout::WidgetSlot, MainMapLayout::Read(MainMapLayout::ImageTerrain, segment)) ||
+                associationForSegment->fogImageSlot.Get() != MainMapLayout::Read(MainMapLayout::WidgetSlot, MainMapLayout::Read(MainMapLayout::ImageFow, segment))) return false;
+            if (!MainMapLayout::Read(MainMapLayout::WidgetSlot, segment) || !MainMapLayout::Read(MainMapLayout::WidgetSlot, segment)->IsA(SDK::UCanvasPanelSlot::StaticClass())) return false;
+            auto* segmentSlot = static_cast<SDK::UCanvasPanelSlot*>(MainMapLayout::Read(MainMapLayout::WidgetSlot, segment));
             const auto position = segmentSlot->GetPosition();
             const auto size = segmentSlot->GetSize();
             const double gridX = associationForSegment->gridX * segmentWidth;
             const double gridY = associationForSegment->gridY * segmentHeight;
-            const bool slotMatchesData = std::abs(position.X - gridX) <= 0.01 &&
-                std::abs(position.Y - gridY) <= 0.01 &&
-                std::abs(size.X - segmentWidth) <= 0.01 &&
-                std::abs(size.Y - segmentHeight) <= 0.01;
+            const bool slotMatchesData = std::abs(MainMapLayout::X(position) - gridX) <= 0.01 &&
+                std::abs(MainMapLayout::Y(position) - gridY) <= 0.01 &&
+                std::abs(MainMapLayout::X(size) - segmentWidth) <= 0.01 &&
+                std::abs(MainMapLayout::Y(size) - segmentHeight) <= 0.01;
             if (!slotMatchesData) return false;
         }
-        return data->TerrainSegmentsData.Num() == terrain->TerrainSegments.Num();
+        return MainMapLayout::Read(MainMapLayout::TerrainSegmentsData, data).Num() == MainMapLayout::Read(MainMapLayout::TerrainSegments, terrain).Num();
     }
 
     /** Withdraws all target consumers and retires only owned images before a segment tree is replaced. */
@@ -381,10 +385,10 @@ namespace MainMapBuildingMap
             {
                 image->SetVisibility(SDK::ESlateVisibility::Collapsed);
                 image->SetBrushFromMaterial(nullptr);
-                if (image->GetVisibility() != SDK::ESlateVisibility::Collapsed || image->Brush.ResourceObject)
+                if (image->GetVisibility() != SDK::ESlateVisibility::Collapsed || MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))
                     return false;
                 if (image->GetParent() && !image->GetParent()->RemoveChild(image)) return false;
-                if (image->Slot || image->GetParent()) return false;
+                if (MainMapLayout::Read(MainMapLayout::WidgetSlot, image) || image->GetParent()) return false;
             }
             if (!overlap.image.Reset() || !overlap.outerTree.Reset() || !overlap.canvas.Reset()) return false;
         }
@@ -554,8 +558,8 @@ namespace MainMapBuildingMap
             SDK::EObjectFlags::InheritableComponentTemplate | SDK::EObjectFlags::BeginDestroyed |
             SDK::EObjectFlags::FinishDestroyed;
         auto* current = object;
-        for (int depth = 0; current && depth < 32; ++depth, current = current->Outer)
-            if ((static_cast<unsigned>(current->Flags) & static_cast<unsigned>(invalid)) != 0)
+        for (int depth = 0; current && depth < 32; ++depth, current = MainMapLayout::Read(MainMapLayout::OuterPrivate, current))
+            if ((static_cast<unsigned>(MainMapLayout::Read(MainMapLayout::ObjectFlags, current)) & static_cast<unsigned>(invalid)) != 0)
                 return false;
         if (current) return false;
         return object->IsA(SDK::UImage::StaticClass());
@@ -569,27 +573,35 @@ namespace MainMapBuildingMap
         std::vector<NativeSegmentAssociation>& associations)
     {
         if (!segment->IsA(SDK::UCrUW_MapMenuTerrainSegment::StaticClass()) ||
-            !segment->ImageTerrain || !segment->ImageFow || !segment->ImageTerrain->Slot ||
-            !segment->ImageFow->Slot ||
-            !segment->ImageTerrain->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass()) ||
-            !segment->ImageFow->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass()) ||
-            segment->ImageTerrain->GetParent() != segment->ImageFow->GetParent() ||
-            !segment->ImageTerrain->GetParent() ||
-            !segment->ImageTerrain->GetParent()->IsA(SDK::UCanvasPanel::StaticClass()) ||
-            segment->GetParent() != terrainCanvas || !segment->Slot ||
-            !segment->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass())) return false;
-        auto* slot = static_cast<SDK::UCanvasPanelSlot*>(segment->Slot);
+            !MainMapLayout::Read(MainMapLayout::ImageTerrain, segment) || !MainMapLayout::Read(MainMapLayout::ImageFow, segment) || !MainMapLayout::Read(MainMapLayout::WidgetSlot, MainMapLayout::Read(MainMapLayout::ImageTerrain, segment)) ||
+            !MainMapLayout::Read(MainMapLayout::WidgetSlot, MainMapLayout::Read(MainMapLayout::ImageFow, segment)) ||
+            !MainMapLayout::Read(MainMapLayout::WidgetSlot, MainMapLayout::Read(MainMapLayout::ImageTerrain, segment))->IsA(SDK::UCanvasPanelSlot::StaticClass()) ||
+            !MainMapLayout::Read(MainMapLayout::WidgetSlot, MainMapLayout::Read(MainMapLayout::ImageFow, segment))->IsA(SDK::UCanvasPanelSlot::StaticClass()) ||
+            MainMapLayout::Read(MainMapLayout::ImageTerrain, segment)->GetParent() != MainMapLayout::Read(MainMapLayout::ImageFow, segment)->GetParent() ||
+            !MainMapLayout::Read(MainMapLayout::ImageTerrain, segment)->GetParent() ||
+            !MainMapLayout::Read(MainMapLayout::ImageTerrain, segment)->GetParent()->IsA(SDK::UCanvasPanel::StaticClass()) ||
+            segment->GetParent() != terrainCanvas || !MainMapLayout::Read(MainMapLayout::WidgetSlot, segment) ||
+            !MainMapLayout::Read(MainMapLayout::WidgetSlot, segment)->IsA(SDK::UCanvasPanelSlot::StaticClass())) return false;
+        auto* slot = static_cast<SDK::UCanvasPanelSlot*>(MainMapLayout::Read(MainMapLayout::WidgetSlot, segment));
         const auto position = slot->GetPosition();
         const auto size = slot->GetSize();
-        for (std::int32_t i = 0; i < data->TerrainSegmentsData.Num(); ++i)
+        for (std::int32_t i = 0; i < MainMapLayout::Read(MainMapLayout::TerrainSegmentsData, data).Num(); ++i)
         {
-            const auto& record = data->TerrainSegmentsData[i];
-            const double expectedX = record.TerrainSegmentGridIndex.X * segmentWidth;
-            const double expectedY = record.TerrainSegmentGridIndex.Y * segmentHeight;
-            if (std::abs(position.X - expectedX) > 0.01 || std::abs(position.Y - expectedY) > 0.01 ||
-                std::abs(size.X - segmentWidth) > 0.01 || std::abs(size.Y - segmentHeight) > 0.01) continue;
-            return StoreNativeSegmentAssociation(segment, record.TerrainSegmentGridIndex.X,
-                record.TerrainSegmentGridIndex.Y, originX, originY, expectedX, expectedY,
+            const auto* segmentDataElement = PluginMap::ElementAt(
+                MainMapLayout::Read(MainMapLayout::TerrainSegmentsData, data),
+                i,
+                MainMapLayout::TerrainSegmentDataSize);
+            if (!segmentDataElement)
+                return false;
+            const auto& gridIndex = MainMapLayout::Read(
+                MainMapLayout::TerrainSegmentGridIndex,
+                segmentDataElement);
+            const double expectedX = MainMapLayout::Read(MainMapLayout::IntPointX, &gridIndex) * segmentWidth;
+            const double expectedY = MainMapLayout::Read(MainMapLayout::IntPointY, &gridIndex) * segmentHeight;
+            if (std::abs(MainMapLayout::X(position) - expectedX) > 0.01 || std::abs(MainMapLayout::Y(position) - expectedY) > 0.01 ||
+                std::abs(MainMapLayout::X(size) - segmentWidth) > 0.01 || std::abs(MainMapLayout::Y(size) - segmentHeight) > 0.01) continue;
+            return StoreNativeSegmentAssociation(segment, MainMapLayout::Read(MainMapLayout::IntPointX, &gridIndex),
+                MainMapLayout::Read(MainMapLayout::IntPointY, &gridIndex), originX, originY, expectedX, expectedY,
                 segmentWidth, segmentHeight, associations);
         }
         return false;
@@ -607,13 +619,13 @@ namespace MainMapBuildingMap
         associations.emplace_back();
         auto& association = associations.back();
         if (!association.segment.Acquire(segment) ||
-            !association.segmentTree.Acquire(segment->WidgetTree) ||
-            !association.terrainImage.Acquire(segment->ImageTerrain) ||
-            !association.fogImage.Acquire(segment->ImageFow) ||
-            !association.segmentSlot.Acquire(segment->Slot) ||
-            !association.terrainImageSlot.Acquire(segment->ImageTerrain->Slot) ||
-            !association.fogImageSlot.Acquire(segment->ImageFow->Slot) ||
-            !association.canvas.Acquire(segment->ImageTerrain->GetParent())) return false;
+            !association.segmentTree.Acquire(MainMapLayout::Read(MainMapLayout::UserWidgetTree, segment)) ||
+            !association.terrainImage.Acquire(MainMapLayout::Read(MainMapLayout::ImageTerrain, segment)) ||
+            !association.fogImage.Acquire(MainMapLayout::Read(MainMapLayout::ImageFow, segment)) ||
+            !association.segmentSlot.Acquire(MainMapLayout::Read(MainMapLayout::WidgetSlot, segment)) ||
+            !association.terrainImageSlot.Acquire(MainMapLayout::Read(MainMapLayout::WidgetSlot, MainMapLayout::Read(MainMapLayout::ImageTerrain, segment))) ||
+            !association.fogImageSlot.Acquire(MainMapLayout::Read(MainMapLayout::WidgetSlot, MainMapLayout::Read(MainMapLayout::ImageFow, segment))) ||
+            !association.canvas.Acquire(MainMapLayout::Read(MainMapLayout::ImageTerrain, segment)->GetParent())) return false;
         association.gridX = gridX;
         association.gridY = gridY;
         association.bounds = {originX + expectedX * 100.0, originY + expectedY * 100.0,
@@ -697,7 +709,7 @@ namespace MainMapBuildingMap
     {
         failureOperation = nullptr;
         auto* segmentObject = static_cast<SDK::UCrUW_MapMenuTerrainSegment*>(segment.segment.Get());
-        auto* segmentTree = segmentObject ? segmentObject->WidgetTree : nullptr;
+        auto* segmentTree = segmentObject ? MainMapLayout::Read(MainMapLayout::UserWidgetTree, segmentObject) : nullptr;
         auto* canvas = static_cast<SDK::UCanvasPanel*>(segment.canvas.Get());
         if (!segmentObject || !segmentTree || !canvas || !targetSlot.materialInstance.Get() ||
             !EnsureOverlapImage(overlap, segmentTree, segment, failureOperation))
@@ -711,10 +723,10 @@ namespace MainMapBuildingMap
             return false;
         }
         auto* image = static_cast<SDK::UImage*>(overlap.image.Get());
-        auto* slot = static_cast<SDK::UCanvasPanelSlot*>(image->Slot);
+        auto* slot = static_cast<SDK::UCanvasPanelSlot*>(MainMapLayout::Read(MainMapLayout::WidgetSlot, image));
         if (!ApplyOverlapLayout(overlap, slot, failureOperation)) return false;
         auto* material = targetSlot.materialInstance.Get();
-        const bool consumerStateChanged = image->Brush.ResourceObject != material ||
+        const bool consumerStateChanged = MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)) != material ||
             image->GetVisibility() != SDK::ESlateVisibility::HitTestInvisible;
         if (!SetOverlapBrush(overlap, image, material))
         {
@@ -749,11 +761,11 @@ namespace MainMapBuildingMap
         const auto offsets = slot->GetOffsets();
         const auto alignment = slot->GetAlignment();
         if (slot->GetZOrder() == 0 && !slot->GetAutoSize() &&
-            anchors.Minimum.X == overlap.anchorMinimumX &&
-            anchors.Minimum.Y == overlap.anchorMinimumY &&
-            anchors.Maximum.X == overlap.anchorMaximumX &&
-            anchors.Maximum.Y == overlap.anchorMaximumY && offsets.Left == 0 && offsets.Top == 0 &&
-            offsets.Right == 0 && offsets.Bottom == 0 && alignment.X == 0 && alignment.Y == 0)
+            MainMapLayout::X(MainMapLayout::Read(MainMapLayout::AnchorsMinimum, &anchors)) == overlap.anchorMinimumX &&
+            MainMapLayout::Y(MainMapLayout::Read(MainMapLayout::AnchorsMinimum, &anchors)) == overlap.anchorMinimumY &&
+            MainMapLayout::X(MainMapLayout::Read(MainMapLayout::AnchorsMaximum, &anchors)) == overlap.anchorMaximumX &&
+            MainMapLayout::Y(MainMapLayout::Read(MainMapLayout::AnchorsMaximum, &anchors)) == overlap.anchorMaximumY && MainMapLayout::Read(MainMapLayout::MarginLeft, &offsets) == 0 && MainMapLayout::Read(MainMapLayout::MarginTop, &offsets) == 0 &&
+            MainMapLayout::Read(MainMapLayout::MarginRight, &offsets) == 0 && MainMapLayout::Read(MainMapLayout::MarginBottom, &offsets) == 0 && MainMapLayout::X(alignment) == 0 && MainMapLayout::Y(alignment) == 0)
             return true;
         failureOperation = "canvas-slot-layout-writeback";
         return false;
@@ -765,28 +777,28 @@ namespace MainMapBuildingMap
     {
         if (!image || !material || !overlap.geometryReady) return false;
         SDK::FBox2f uvRegion{};
-        uvRegion.Min = {overlap.uvMinimumX, overlap.uvMinimumY};
-        uvRegion.Max = {overlap.uvMaximumX, overlap.uvMaximumY};
-        uvRegion.bIsValid = true;
-        SDK::FSlateBrush brush = image->Brush;
-        brush.ResourceObject = material;
-        brush.DrawAs = SDK::ESlateBrushDrawType::Image;
-        brush.Tiling = SDK::ESlateBrushTileType::NoTile;
-        brush.Mirroring = SDK::ESlateBrushMirrorType::NoMirror;
-        brush.ImageType = SDK::ESlateBrushImageType::FullColor;
-        brush.ImageSize.X = 1024;
-        brush.ImageSize.Y = 1024;
-        brush.Margin = {};
-        brush.TintColor.SpecifiedColor = {1, 1, 1, 1};
-        brush.TintColor.ColorUseRule = SDK::ESlateColorStylingMode::UseColor_Specified;
-        brush.UVRegion = uvRegion;
+        MainMapLayout::Read(MainMapLayout::SlateBrushUVRegionMin, &uvRegion) = {overlap.uvMinimumX, overlap.uvMinimumY};
+        MainMapLayout::Read(MainMapLayout::SlateBrushUVRegionMax, &uvRegion) = {overlap.uvMaximumX, overlap.uvMaximumY};
+        MainMapLayout::Read(MainMapLayout::SlateBrushUVRegionValid, &uvRegion) = true;
+        SDK::FSlateBrush brush = MainMapLayout::Read(MainMapLayout::ImageBrush, image);
+        MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &brush) = material;
+        MainMapLayout::Read(MainMapLayout::SlateBrushDrawAs, &brush) = SDK::ESlateBrushDrawType::Image;
+        MainMapLayout::Read(MainMapLayout::SlateBrushTiling, &brush) = SDK::ESlateBrushTileType::NoTile;
+        MainMapLayout::Read(MainMapLayout::SlateBrushMirroring, &brush) = SDK::ESlateBrushMirrorType::NoMirror;
+        MainMapLayout::Read(MainMapLayout::SlateBrushImageType, &brush) = SDK::ESlateBrushImageType::FullColor;
+        MainMapLayout::Read(MainMapLayout::Vector2DX, &MainMapLayout::Read(MainMapLayout::SlateBrushImageSize, &brush)) = 1024;
+        MainMapLayout::Read(MainMapLayout::Vector2DY, &MainMapLayout::Read(MainMapLayout::SlateBrushImageSize, &brush)) = 1024;
+        MainMapLayout::Read(MainMapLayout::SlateBrushMargin, &brush) = {};
+        MainMapLayout::Read(MainMapLayout::SlateColorSpecifiedColor, &MainMapLayout::Read(MainMapLayout::SlateBrushTintColor, &brush)) = {1, 1, 1, 1};
+        MainMapLayout::Read(MainMapLayout::SlateColorColorUseRule, &MainMapLayout::Read(MainMapLayout::SlateBrushTintColor, &brush)) = SDK::ESlateColorStylingMode::UseColor_Specified;
+        MainMapLayout::Read(MainMapLayout::SlateBrushUVRegion, &brush) = uvRegion;
         image->SetBrush(brush);
         image->SetColorAndOpacity({1, 1, 1, 1});
-        return image->Brush.ResourceObject == material && image->Brush.UVRegion.bIsValid &&
-            image->Brush.UVRegion.Min.X == overlap.uvMinimumX &&
-            image->Brush.UVRegion.Min.Y == overlap.uvMinimumY &&
-            image->Brush.UVRegion.Max.X == overlap.uvMaximumX &&
-            image->Brush.UVRegion.Max.Y == overlap.uvMaximumY;
+        return MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)) == material && MainMapLayout::Read(MainMapLayout::SlateBrushUVRegionValid, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegion, &MainMapLayout::Read(MainMapLayout::ImageBrush, image))) &&
+            MainMapLayout::Read(MainMapLayout::Vector2fX, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegionMin, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegion, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))) == overlap.uvMinimumX &&
+            MainMapLayout::Read(MainMapLayout::Vector2fY, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegionMin, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegion, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))) == overlap.uvMinimumY &&
+            MainMapLayout::Read(MainMapLayout::Vector2fX, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegionMax, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegion, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))) == overlap.uvMaximumX &&
+            MainMapLayout::Read(MainMapLayout::Vector2fY, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegionMax, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegion, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))) == overlap.uvMaximumY;
     }
 
     /** Caches normalized segment anchors and composite UV bounds for one half-open intersection. */
@@ -836,16 +848,16 @@ namespace MainMapBuildingMap
         if (!overlap.image.Get() && !CreateOverlapImage(overlap, tree, failureOperation)) return false;
         auto* image = static_cast<SDK::UImage*>(overlap.image.Get());
         auto* originalOuter = overlap.outerTree.Get();
-        if (!originalOuter && image->Outer && image->Outer->IsA(SDK::UWidgetTree::StaticClass()))
+        if (!originalOuter && MainMapLayout::Read(MainMapLayout::OuterPrivate, image) && MainMapLayout::Read(MainMapLayout::OuterPrivate, image)->IsA(SDK::UWidgetTree::StaticClass()))
         {
-            if (!overlap.outerTree.Acquire(image->Outer))
+            if (!overlap.outerTree.Acquire(MainMapLayout::Read(MainMapLayout::OuterPrivate, image)))
             {
                 failureOperation = "original-widget-tree-retention";
                 return false;
             }
             originalOuter = overlap.outerTree.Get();
         }
-        if (!originalOuter || image->Outer != originalOuter ||
+        if (!originalOuter || MainMapLayout::Read(MainMapLayout::OuterPrivate, image) != originalOuter ||
             !originalOuter->IsA(SDK::UWidgetTree::StaticClass()))
         {
             failureOperation = "mainmap-image-outer-ownership-validation";
@@ -860,7 +872,7 @@ namespace MainMapBuildingMap
     {
         overlap.layoutApplied = false;
         auto* object = SDK::UGameplayStatics::SpawnObject(SDK::UImage::StaticClass(), tree);
-        if (!object || !object->IsA(SDK::UImage::StaticClass()) || object->Outer != tree ||
+        if (!object || !object->IsA(SDK::UImage::StaticClass()) || MainMapLayout::Read(MainMapLayout::OuterPrivate, object) != tree ||
             !overlap.image.Acquire(object))
         {
             failureOperation = "mainmap-image-creation-or-retention";
@@ -890,8 +902,8 @@ namespace MainMapBuildingMap
                 return false;
             }
         }
-        if (image->GetParent() == canvas && image->Slot &&
-            image->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass())) return true;
+        if (image->GetParent() == canvas && MainMapLayout::Read(MainMapLayout::WidgetSlot, image) &&
+            MainMapLayout::Read(MainMapLayout::WidgetSlot, image)->IsA(SDK::UCanvasPanelSlot::StaticClass())) return true;
         failureOperation = "destination-parent-and-slot-validation";
         return false;
     }
@@ -901,7 +913,7 @@ namespace MainMapBuildingMap
         SDK::UCanvasPanel* canvas, const char*& failureOperation)
     {
         if (image->GetParent() == canvas) return true;
-        if (image->Brush.ResourceObject)
+        if (MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))
         {
             failureOperation = "detach-shared-mid-before-reparent";
             return false;
@@ -918,13 +930,13 @@ namespace MainMapBuildingMap
             failureOperation = "remove-from-previous-panel";
             return false;
         }
-        if (image->GetParent() || image->Slot)
+        if (image->GetParent() || MainMapLayout::Read(MainMapLayout::WidgetSlot, image))
         {
             failureOperation = "verify-previous-parent-and-slot-cleared";
             return false;
         }
-        if (!canvas->AddChildToCanvas(image) || !image->Slot ||
-            !image->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass()))
+        if (!canvas->AddChildToCanvas(image) || !MainMapLayout::Read(MainMapLayout::WidgetSlot, image) ||
+            !MainMapLayout::Read(MainMapLayout::WidgetSlot, image)->IsA(SDK::UCanvasPanelSlot::StaticClass()))
         {
             failureOperation = "attach-to-destination-canvas";
             return false;
@@ -944,11 +956,11 @@ namespace MainMapBuildingMap
             auto* imageObject = overlapImages_[index].image.Get();
             if (!imageObject || !imageObject->IsA(SDK::UImage::StaticClass())) continue;
             auto* image = static_cast<SDK::UImage*>(imageObject);
-            if (image->GetVisibility() != SDK::ESlateVisibility::Collapsed || image->Brush.ResourceObject)
+            if (image->GetVisibility() != SDK::ESlateVisibility::Collapsed || MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))
                 consumerCountReportPending_ = true;
             image->SetVisibility(SDK::ESlateVisibility::Collapsed);
             image->SetBrushFromMaterial(nullptr);
-            if (image->GetVisibility() != SDK::ESlateVisibility::Collapsed || image->Brush.ResourceObject)
+            if (image->GetVisibility() != SDK::ESlateVisibility::Collapsed || MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))
                 withdrawn = false;
         }
         return withdrawn;
@@ -968,7 +980,7 @@ namespace MainMapBuildingMap
                 if (image->GetVisibility() != SDK::ESlateVisibility::Collapsed) retired = false;
                 auto* parent = image->GetParent();
                 if (parent && !parent->RemoveChild(image)) retired = false;
-                if (image->Brush.ResourceObject || image->GetParent() || image->Slot) retired = false;
+                if (MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)) || image->GetParent() || MainMapLayout::Read(MainMapLayout::WidgetSlot, image)) retired = false;
             }
             if (!retired) continue;
             if (!overlap.image.Reset() || !overlap.outerTree.Reset() || !overlap.canvas.Reset()) retired = false;
@@ -1315,7 +1327,7 @@ namespace MainMapBuildingMap
             auto* imageObject = overlap.image.Get();
             if (!overlap.active || !imageObject || !imageObject->IsA(SDK::UImage::StaticClass())) continue;
             auto* image = static_cast<SDK::UImage*>(imageObject);
-            if (image->Brush.ResourceObject && image->GetVisibility() == SDK::ESlateVisibility::HitTestInvisible)
+            if (MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)) && image->GetVisibility() == SDK::ESlateVisibility::HitTestInvisible)
                 ++activeCount;
         }
         const bool activeCountChanged = !hasLoggedActiveOverlapCount_ ||
@@ -1391,7 +1403,7 @@ namespace MainMapBuildingMap
             auto* imageObject = overlapImages_[index].image.Get();
             if (!imageObject || !imageObject->IsA(SDK::UImage::StaticClass())) continue;
             auto* image = static_cast<SDK::UImage*>(imageObject);
-            if (material && image->Brush.ResourceObject == material &&
+            if (material && MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)) == material &&
                 image->GetVisibility() == SDK::ESlateVisibility::HitTestInvisible) ++consumerCount;
         }
         if (hasLoggedConsumerCount_[slotIndex] && loggedConsumerCounts_[slotIndex] == consumerCount) return;
@@ -1502,11 +1514,11 @@ namespace MainMapBuildingMap
             assignment.SessionEpoch != context.epoch || !assignment.HasCommittedContent || assignment.IsDirty ||
             !targetInfo.TargetMatchesAssignment || !target ||
             !target->IsA(SDK::UTextureRenderTarget2D::StaticClass())) return false;
-        return target->SizeX == 1024 && target->SizeY == 1024 &&
-            target->RenderTargetFormat == SDK::ETextureRenderTargetFormat::RTF_RGBA16f &&
-            target->bForceLinearGamma != 0 && target->bAutoGenerateMips == 0 &&
-            target->ClearColor.R == 0.0f && target->ClearColor.G == 0.0f &&
-            target->ClearColor.B == 0.0f && target->ClearColor.A == 1.0f &&
+        return MainMapLayout::Read(MainMapLayout::RenderTargetSizeX, target) == 1024 && MainMapLayout::Read(MainMapLayout::RenderTargetSizeY, target) == 1024 &&
+            MainMapLayout::Read(MainMapLayout::RenderTargetFormat, target) == SDK::ETextureRenderTargetFormat::RTF_RGBA16f &&
+            MainMapLayout::Read(MainMapLayout::RenderTargetForceLinearGamma, target) != 0 && MainMapLayout::Read(MainMapLayout::RenderTargetAutoGenerateMips, target) == 0 &&
+            MainMapLayout::Read(MainMapLayout::LinearColorRed, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 0.0f && MainMapLayout::Read(MainMapLayout::LinearColorGreen, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 0.0f &&
+            MainMapLayout::Read(MainMapLayout::LinearColorBlue, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 0.0f && MainMapLayout::Read(MainMapLayout::LinearColorAlpha, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 1.0f &&
             assignment.Bounds.MaxX > assignment.Bounds.MinX &&
             assignment.Bounds.MaxY > assignment.Bounds.MinY;
     }
@@ -1576,7 +1588,7 @@ namespace MainMapBuildingMap
             auto* imageObject = overlapImages_[index].image.Get();
             if (!imageObject || !imageObject->IsA(SDK::UImage::StaticClass())) return false;
             auto* image = static_cast<SDK::UImage*>(imageObject);
-            if (image->Brush.ResourceObject != gridSlots_[slotIndex].materialInstance.Get()) return false;
+            if (MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)) != gridSlots_[slotIndex].materialInstance.Get()) return false;
             image->SetVisibility(SDK::ESlateVisibility::HitTestInvisible);
             if (image->GetVisibility() != SDK::ESlateVisibility::HitTestInvisible) return false;
         }
@@ -1634,9 +1646,9 @@ namespace MainMapBuildingMap
         const auto& segment = nativeSegments_[overlap.segmentIndex];
         auto* image = static_cast<SDK::UImage*>(overlap.image.Get());
         auto* canvas = static_cast<SDK::UCanvasPanel*>(overlap.canvas.Get());
-        if (!image || !canvas || !image->Slot || !image->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass()))
+        if (!image || !canvas || !MainMapLayout::Read(MainMapLayout::WidgetSlot, image) || !MainMapLayout::Read(MainMapLayout::WidgetSlot, image)->IsA(SDK::UCanvasPanelSlot::StaticClass()))
             return;
-        const auto* slot = static_cast<SDK::UCanvasPanelSlot*>(image->Slot);
+        const auto* slot = static_cast<SDK::UCanvasPanelSlot*>(MainMapLayout::Read(MainMapLayout::WidgetSlot, image));
         const auto* terrainSlot = static_cast<SDK::UCanvasPanelSlot*>(segment.terrainImageSlot.Get());
         const auto* fogSlot = static_cast<SDK::UCanvasPanelSlot*>(segment.fogImageSlot.Get());
         const auto geometry = image->GetCachedGeometry();
@@ -1646,17 +1658,17 @@ namespace MainMapBuildingMap
             event, static_cast<unsigned long long>(publication.SessionEpoch),
             static_cast<unsigned long long>(overlap.targetSlot), segment.gridX, segment.gridY,
             static_cast<void*>(image), static_cast<void*>(canvas), image->GetParent() == canvas ? 1u : 0u,
-            static_cast<void*>(image->Brush.ResourceObject), static_cast<unsigned>(image->GetVisibility()),
-            image->IsRendered() ? 1u : 0u, image->GetRenderOpacity(), image->ColorAndOpacity.A,
-            image->Brush.TintColor.SpecifiedColor.A,
+            static_cast<void*>(MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image))), static_cast<unsigned>(image->GetVisibility()),
+            image->IsRendered() ? 1u : 0u, image->GetRenderOpacity(), MainMapLayout::Read(MainMapLayout::LinearColorAlpha, &MainMapLayout::Read(MainMapLayout::ImageColorAndOpacity, image)),
+            MainMapLayout::Read(MainMapLayout::LinearColorAlpha, &MainMapLayout::Read(MainMapLayout::SlateColorSpecifiedColor, &MainMapLayout::Read(MainMapLayout::SlateBrushTintColor, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))),
             static_cast<unsigned>(canvas->GetVisibility()), canvas->GetRenderOpacity(),
             static_cast<unsigned>(image->GetClipping()), static_cast<unsigned>(canvas->GetClipping()),
-            origin.X, origin.Y, size.X, size.Y, canvas->GetChildIndex(image),
+            MainMapLayout::X(origin), MainMapLayout::Y(origin), MainMapLayout::X(size), MainMapLayout::Y(size), canvas->GetChildIndex(image),
             canvas->GetChildIndex(static_cast<SDK::UWidget*>(segment.terrainImage.Get())),
             canvas->GetChildIndex(static_cast<SDK::UWidget*>(segment.fogImage.Get())),
             slot->GetZOrder(), terrainSlot ? terrainSlot->GetZOrder() : 0,
-            fogSlot ? fogSlot->GetZOrder() : 0, image->Brush.UVRegion.Min.X,
-            image->Brush.UVRegion.Min.Y, image->Brush.UVRegion.Max.X, image->Brush.UVRegion.Max.Y);
+            fogSlot ? fogSlot->GetZOrder() : 0, MainMapLayout::Read(MainMapLayout::Vector2fX, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegionMin, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegion, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))),
+            MainMapLayout::Read(MainMapLayout::Vector2fY, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegionMin, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegion, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))), MainMapLayout::Read(MainMapLayout::Vector2fX, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegionMax, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegion, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))), MainMapLayout::Read(MainMapLayout::Vector2fY, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegionMax, &MainMapLayout::Read(MainMapLayout::SlateBrushUVRegion, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))));
     }
 
     /** Logs a source-independent presentation failure only when its slot identity changes. */
@@ -1785,20 +1797,20 @@ namespace MainMapBuildingMap
         auto* image = Image();
         if (image)
         {
-            if (image->Outer != tree) return false;
+            if (MainMapLayout::Read(MainMapLayout::OuterPrivate, image) != tree) return false;
             if (image->GetParent() == canvas)
             {
                 auto* material = MaterialInstance();
                 if (!material) return false;
-                if (image->Brush.ResourceObject != material) image->SetBrushFromMaterial(material);
+                if (MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)) != material) image->SetBrushFromMaterial(material);
                 return ValidateAttachment(canvas, tree);
             }
-            if (image->GetParent() || image->Slot) return false;
+            if (image->GetParent() || MainMapLayout::Read(MainMapLayout::WidgetSlot, image)) return false;
         }
         else
         {
             auto* object = SDK::UGameplayStatics::SpawnObject(SDK::UImage::StaticClass(), tree);
-            if (!object || !object->IsA(SDK::UImage::StaticClass()) || object->Outer != tree ||
+            if (!object || !object->IsA(SDK::UImage::StaticClass()) || MainMapLayout::Read(MainMapLayout::OuterPrivate, object) != tree ||
                 !image_.Acquire(object)) return false;
             image = static_cast<SDK::UImage*>(object);
             image->SetVisibility(SDK::ESlateVisibility::Collapsed);
@@ -1807,9 +1819,9 @@ namespace MainMapBuildingMap
         auto* material = MaterialInstance();
         if (!material) return false;
         image->SetBrushFromMaterial(material);
-        if (image->Brush.ResourceObject != material) return false;
+        if (MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)) != material) return false;
         auto* slot = canvas->AddChildToCanvas(image);
-        if (!slot || !slot->IsA(SDK::UCanvasPanelSlot::StaticClass()) || image->Slot != slot) return false;
+        if (!slot || !slot->IsA(SDK::UCanvasPanelSlot::StaticClass()) || MainMapLayout::Read(MainMapLayout::WidgetSlot, image) != slot) return false;
         const bool attached = ValidateAttachment(canvas, tree);
         if (attached && !firstAttachmentLogged_)
         {
@@ -1826,11 +1838,11 @@ namespace MainMapBuildingMap
         auto* image = Image();
         auto* material = MaterialInstance();
         if (!canvas || !tree || !image || !material || !image->IsA(SDK::UImage::StaticClass()) ||
-            image->Outer != tree || image->GetParent() != canvas || !image->Slot ||
-            !image->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass()) || image->Brush.ResourceObject != material)
+            MainMapLayout::Read(MainMapLayout::OuterPrivate, image) != tree || image->GetParent() != canvas || !MainMapLayout::Read(MainMapLayout::WidgetSlot, image) ||
+            !MainMapLayout::Read(MainMapLayout::WidgetSlot, image)->IsA(SDK::UCanvasPanelSlot::StaticClass()) || MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)) != material)
             return false;
-        auto* slot = static_cast<SDK::UCanvasPanelSlot*>(image->Slot);
-        return slot->Parent == canvas && slot->Content == image;
+        auto* slot = static_cast<SDK::UCanvasPanelSlot*>(MainMapLayout::Read(MainMapLayout::WidgetSlot, image));
+        return MainMapLayout::Read(MainMapLayout::PanelSlotParent, slot) == canvas && MainMapLayout::Read(MainMapLayout::PanelSlotContent, slot) == image;
     }
 
     /** Converts terrain-local Section bounds to CanvasPanelTerrain-local coordinates with Slate geometry. */
@@ -1842,12 +1854,12 @@ namespace MainMapBuildingMap
             !std::isfinite(targetInfo.XMapUnits) || !std::isfinite(targetInfo.YMapUnits) ||
             !std::isfinite(targetInfo.SectionSizeMapUnits) || targetInfo.SectionSizeMapUnits <= 0.0)
             return false;
-        if (!canvas->Outer || !canvas->Outer->IsA(SDK::UWidgetTree::StaticClass())) return false;
-        auto* tree = static_cast<SDK::UWidgetTree*>(canvas->Outer);
-        auto* terrainObject = tree ? tree->Outer : nullptr;
+        if (!MainMapLayout::Read(MainMapLayout::OuterPrivate, canvas) || !MainMapLayout::Read(MainMapLayout::OuterPrivate, canvas)->IsA(SDK::UWidgetTree::StaticClass())) return false;
+        auto* tree = static_cast<SDK::UWidgetTree*>(MainMapLayout::Read(MainMapLayout::OuterPrivate, canvas));
+        auto* terrainObject = tree ? MainMapLayout::Read(MainMapLayout::OuterPrivate, tree) : nullptr;
         if (!terrainObject || !terrainObject->IsA(SDK::UCrUW_MapMenuTerrain::StaticClass())) return false;
         auto* terrain = static_cast<SDK::UCrUW_MapMenuTerrain*>(terrainObject);
-        if (terrain->WidgetTree != tree || terrain->CanvasPanelTerrain != canvas) return false;
+        if (MainMapLayout::Read(MainMapLayout::UserWidgetTree, terrain) != tree || MainMapLayout::Read(MainMapLayout::CanvasPanelTerrain, terrain) != canvas) return false;
         const auto terrainGeometry = terrain->GetPaintSpaceGeometry();
         const auto canvasGeometry = canvas->GetPaintSpaceGeometry();
         const double localX = (targetInfo.XMapUnits - context.originX) / 100.0;
@@ -1876,17 +1888,17 @@ namespace MainMapBuildingMap
             {static_cast<float>(localX + localWidth), static_cast<float>(localY + localHeight)});
         const auto canvasTopLeft = SDK::USlateBlueprintLibrary::AbsoluteToLocal(canvasGeometry, absoluteTopLeft);
         const auto canvasBottomRight = SDK::USlateBlueprintLibrary::AbsoluteToLocal(canvasGeometry, absoluteBottomRight);
-        const double width = static_cast<double>(canvasBottomRight.X) - canvasTopLeft.X;
-        const double height = static_cast<double>(canvasBottomRight.Y) - canvasTopLeft.Y;
+        const double width = static_cast<double>(MainMapLayout::X(canvasBottomRight)) - MainMapLayout::X(canvasTopLeft);
+        const double height = static_cast<double>(MainMapLayout::Y(canvasBottomRight)) - MainMapLayout::Y(canvasTopLeft);
         const float slotWidth = static_cast<float>(width);
         const float slotHeight = static_cast<float>(height);
-        if (!std::isfinite(canvasTopLeft.X) || !std::isfinite(canvasTopLeft.Y) ||
+        if (!std::isfinite(MainMapLayout::X(canvasTopLeft)) || !std::isfinite(MainMapLayout::Y(canvasTopLeft)) ||
             !std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0 ||
-            std::abs(static_cast<double>(canvasTopLeft.X)) > limit ||
-            std::abs(static_cast<double>(canvasTopLeft.Y)) > limit || width > limit || height > limit ||
+            std::abs(static_cast<double>(MainMapLayout::X(canvasTopLeft))) > limit ||
+            std::abs(static_cast<double>(MainMapLayout::Y(canvasTopLeft))) > limit || width > limit || height > limit ||
             !std::isfinite(slotWidth) || !std::isfinite(slotHeight) || slotWidth <= 0.0f || slotHeight <= 0.0f)
             return false;
-        position = {canvasTopLeft.X, canvasTopLeft.Y};
+        position = {MainMapLayout::X(canvasTopLeft), MainMapLayout::Y(canvasTopLeft)};
         size = {slotWidth, slotHeight};
         return true;
     }
@@ -1895,18 +1907,18 @@ namespace MainMapBuildingMap
     bool BuildingMapPresentation::ApplyGeometry(const SDK::FVector2D& position, const SDK::FVector2D& size)
     {
         auto* image = Image();
-        if (!image || !image->Slot || !image->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass())) return false;
-        auto* slot = static_cast<SDK::UCanvasPanelSlot*>(image->Slot);
+        if (!image || !MainMapLayout::Read(MainMapLayout::WidgetSlot, image) || !MainMapLayout::Read(MainMapLayout::WidgetSlot, image)->IsA(SDK::UCanvasPanelSlot::StaticClass())) return false;
+        auto* slot = static_cast<SDK::UCanvasPanelSlot*>(MainMapLayout::Read(MainMapLayout::WidgetSlot, image));
         const auto currentPosition = slot->GetPosition();
         const auto currentSize = slot->GetSize();
         const auto currentAnchors = slot->GetAnchors();
         const auto currentAlignment = slot->GetAlignment();
         if (!slot->GetAutoSize() && slot->GetZOrder() == 1 &&
-            currentAnchors.Minimum.X == 0.0f && currentAnchors.Minimum.Y == 0.0f &&
-            currentAnchors.Maximum.X == 0.0f && currentAnchors.Maximum.Y == 0.0f &&
-            currentAlignment.X == 0.0f && currentAlignment.Y == 0.0f &&
-            currentPosition.X == position.X && currentPosition.Y == position.Y &&
-            currentSize.X == size.X && currentSize.Y == size.Y) return true;
+            MainMapLayout::X(MainMapLayout::Read(MainMapLayout::AnchorsMinimum, &currentAnchors)) == 0.0f && MainMapLayout::Y(MainMapLayout::Read(MainMapLayout::AnchorsMinimum, &currentAnchors)) == 0.0f &&
+            MainMapLayout::X(MainMapLayout::Read(MainMapLayout::AnchorsMaximum, &currentAnchors)) == 0.0f && MainMapLayout::Y(MainMapLayout::Read(MainMapLayout::AnchorsMaximum, &currentAnchors)) == 0.0f &&
+            MainMapLayout::X(currentAlignment) == 0.0f && MainMapLayout::Y(currentAlignment) == 0.0f &&
+            MainMapLayout::X(currentPosition) == MainMapLayout::X(position) && MainMapLayout::Y(currentPosition) == MainMapLayout::Y(position) &&
+            MainMapLayout::X(currentSize) == MainMapLayout::X(size) && MainMapLayout::Y(currentSize) == MainMapLayout::Y(size)) return true;
         slot->SetAutoSize(false);
         slot->SetAnchors({{0, 0}, {0, 0}});
         slot->SetAlignment({0, 0});
@@ -1918,11 +1930,11 @@ namespace MainMapBuildingMap
         const auto anchors = slot->GetAnchors();
         const auto alignment = slot->GetAlignment();
         return slot->GetAutoSize() == false && slot->GetZOrder() == 1 &&
-            anchors.Minimum.X == 0.0f && anchors.Minimum.Y == 0.0f &&
-            anchors.Maximum.X == 0.0f && anchors.Maximum.Y == 0.0f &&
-            alignment.X == 0.0f && alignment.Y == 0.0f &&
-            actualPosition.X == position.X && actualPosition.Y == position.Y &&
-            actualSize.X == size.X && actualSize.Y == size.Y;
+            MainMapLayout::X(MainMapLayout::Read(MainMapLayout::AnchorsMinimum, &anchors)) == 0.0f && MainMapLayout::Y(MainMapLayout::Read(MainMapLayout::AnchorsMinimum, &anchors)) == 0.0f &&
+            MainMapLayout::X(MainMapLayout::Read(MainMapLayout::AnchorsMaximum, &anchors)) == 0.0f && MainMapLayout::Y(MainMapLayout::Read(MainMapLayout::AnchorsMaximum, &anchors)) == 0.0f &&
+            MainMapLayout::X(alignment) == 0.0f && MainMapLayout::Y(alignment) == 0.0f &&
+            MainMapLayout::X(actualPosition) == MainMapLayout::X(position) && MainMapLayout::Y(actualPosition) == MainMapLayout::Y(position) &&
+            MainMapLayout::X(actualSize) == MainMapLayout::X(size) && MainMapLayout::Y(actualSize) == MainMapLayout::Y(size);
     }
 
     /** Binds BuildingTarget and validates the dynamic material's observable texture readback. */
@@ -1963,10 +1975,10 @@ namespace MainMapBuildingMap
         auto* image = Image();
         auto* candidate = static_cast<SDK::UTextureRenderTarget2D*>(targetInfo.Target);
         if (!image || !candidate || !candidate->IsA(SDK::UTextureRenderTarget2D::StaticClass()) ||
-            targetInfo.Width <= 0 || targetInfo.Height <= 0 || candidate->SizeX != targetInfo.Width ||
-            candidate->SizeY != targetInfo.Height ||
-            candidate->RenderTargetFormat != SDK::ETextureRenderTargetFormat::RTF_RGBA16f ||
-            candidate->bForceLinearGamma == 0) return false;
+            targetInfo.Width <= 0 || targetInfo.Height <= 0 || MainMapLayout::Read(MainMapLayout::RenderTargetSizeX, candidate) != targetInfo.Width ||
+            MainMapLayout::Read(MainMapLayout::RenderTargetSizeY, candidate) != targetInfo.Height ||
+            MainMapLayout::Read(MainMapLayout::RenderTargetFormat, candidate) != SDK::ETextureRenderTargetFormat::RTF_RGBA16f ||
+            MainMapLayout::Read(MainMapLayout::RenderTargetForceLinearGamma, candidate) == 0) return false;
         if (candidateTarget_)
         {
             if (!presentedTargetValid_)
@@ -2086,7 +2098,7 @@ namespace MainMapBuildingMap
         if (image)
         {
             image->SetBrushFromMaterial(nullptr);
-            if (image->Brush.ResourceObject)
+            if (MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))
             {
                 LogRetirementFailure("withdraw-image-brush-still-bound");
                 return false;
@@ -2257,13 +2269,13 @@ namespace MainMapBuildingMap
                     LogRetirementFailure("image-parent-not-cleared-after-remove");
                     return false;
                 }
-                if (image->Slot)
+                if (MainMapLayout::Read(MainMapLayout::WidgetSlot, image))
                 {
                     LogRetirementFailure("image-slot-not-cleared-after-remove");
                     return false;
                 }
                 image->SetBrushFromMaterial(nullptr);
-                if (image->Brush.ResourceObject)
+                if (MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image)))
                 {
                     LogRetirementFailure("image-brush-still-references-material");
                     return false;

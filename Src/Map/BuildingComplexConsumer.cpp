@@ -1,4 +1,5 @@
 #include "BuildingComplexConsumer.h"
+#include "Native/RuntimeLayout.h"
 #include "BuildingLayer.h"
 #include "Native/NativeApi.h"
 #include "MaterialProof.h"
@@ -198,7 +199,8 @@ namespace
     }
 
     bool FiniteColor(const SDK::FLinearColor& c)
-    { return std::isfinite(c.R)&&std::isfinite(c.G)&&std::isfinite(c.B)&&std::isfinite(c.A); }
+    { return std::isfinite(MainMapLayout::Red(c))&&std::isfinite(MainMapLayout::Green(c))&&
+        std::isfinite(MainMapLayout::Blue(c))&&std::isfinite(MainMapLayout::Alpha(c)); }
 
     void SetTileVisible(Tile& tile,bool visible)
     {
@@ -233,8 +235,8 @@ namespace
 
     bool UpdateTileGeometry(Tile& tile,const BC_Status& status)
     {
-        if(!tile.image||!tile.attached||!tile.image->Slot||!tile.image->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass()))return false;
-        auto* slot=static_cast<SDK::UCanvasPanelSlot*>(tile.image->Slot);
+        if(!tile.image||!tile.attached||!MainMapLayout::Read(MainMapLayout::WidgetSlot, tile.image)||!MainMapLayout::Read(MainMapLayout::WidgetSlot, tile.image)->IsA(SDK::UCanvasPanelSlot::StaticClass()))return false;
+        auto* slot=static_cast<SDK::UCanvasPanelSlot*>(MainMapLayout::Read(MainMapLayout::WidgetSlot, tile.image));
         const auto& grid=g_consumer.grid;
         const double x=(status.WorldBounds.MinX-grid.OriginX)/100.0;
         const double y=(status.WorldBounds.MinY-grid.OriginY)/100.0;
@@ -247,7 +249,7 @@ namespace
         slot->SetPosition({static_cast<float>(x),static_cast<float>(y)});
         slot->SetSize({static_cast<float>(tileLocalSize),static_cast<float>(tileLocalSize)});
         slot->SetZOrder(1);
-        return slot->Parent && slot->Content==tile.image;
+        return MainMapLayout::Read(MainMapLayout::PanelSlotParent, slot) && MainMapLayout::Read(MainMapLayout::PanelSlotContent, slot)==tile.image;
     }
 
     bool ClearPresentation(Tile& tile)
@@ -261,14 +263,14 @@ namespace
         if(image)
         {
             image->RemoveFromParent();
-            if(image->Slot)
+            if(MainMapLayout::Read(MainMapLayout::WidgetSlot, image))
             {
                 image->SetVisibility(SDK::ESlateVisibility::Collapsed);
                 return false;
             }
             tile.attached=false;
             image->SetBrushFromMaterial(nullptr);
-            if(image->Brush.ResourceObject==material)return false;
+            if(MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, image))==material)return false;
             tile.brushBound=false;
         }
         if(material)
@@ -291,13 +293,13 @@ namespace
         if(tile.presented)
         {
             SDK::UCanvasPanel* canvas=nullptr;SDK::UWidgetTree* tree=nullptr;
-            if(!tile.image||!tile.attached||!tile.image->Slot||
-                !tile.image->Slot->IsA(SDK::UCanvasPanelSlot::StaticClass())||
+            if(!tile.image||!tile.attached||!MainMapLayout::Read(MainMapLayout::WidgetSlot, tile.image)||
+                !MainMapLayout::Read(MainMapLayout::WidgetSlot, tile.image)->IsA(SDK::UCanvasPanelSlot::StaticClass())||
                 !MainMapBuildingLayer::TryGetTilePresentationContext(canvas,tree))
             { LogBindState(tile,1,"existing-presentation-context-invalid");return false; }
             (void)tree;
-            auto* slot=static_cast<SDK::UCanvasPanelSlot*>(tile.image->Slot);
-            const bool valid=slot->Parent==canvas&&slot->Content==tile.image;
+            auto* slot=static_cast<SDK::UCanvasPanelSlot*>(MainMapLayout::Read(MainMapLayout::WidgetSlot, tile.image));
+            const bool valid=MainMapLayout::Read(MainMapLayout::PanelSlotParent, slot)==canvas&&MainMapLayout::Read(MainMapLayout::PanelSlotContent, slot)==tile.image;
             LogBindState(tile,valid?0u:2u,valid?"success-existing":"existing-canvas-slot-invalid");
             return valid;
         }
@@ -312,7 +314,7 @@ namespace
         if(!textureObject||!textureObject->IsA(SDK::UTexture2D::StaticClass())||!tile.textureOwner.Acquire(textureObject))
         { LogBindState(tile,6,"texture-identity-or-retention-failed");return false; }
         auto* texture=static_cast<SDK::UTexture2D*>(textureObject);
-        if(texture->SRGB||texture->Blueprint_GetSizeX()!=static_cast<int32_t>(tile.publication.TextureWidth)||
+        if(MainMapLayout::Read(MainMapLayout::TextureSRGB, texture)||texture->Blueprint_GetSizeX()!=static_cast<int32_t>(tile.publication.TextureWidth)||
             texture->Blueprint_GetSizeY()!=static_cast<int32_t>(tile.publication.TextureHeight))
         { LogBindState(tile,7,"texture-sRGB-or-size-validation-failed");return false; }
         auto* mid=SDK::UKismetMaterialLibrary::CreateDynamicMaterialInstance(
@@ -334,26 +336,28 @@ namespace
         const auto actualScale=mid->K2_GetVectorParameterValue(scaleName);
         const auto actualBias=mid->K2_GetVectorParameterValue(biasName);
         if(mid->K2_GetTextureParameterValue(textureName)!=texture||!FiniteColor(actualScale)||!FiniteColor(actualBias)||
-            std::abs(actualScale.R-scale.R)>0.00001f||std::abs(actualScale.G-scale.G)>0.00001f||
-            std::abs(actualBias.R-bias.R)>0.00001f||std::abs(actualBias.G-bias.G)>0.00001f)
+            std::abs(MainMapLayout::Red(actualScale)-MainMapLayout::Red(scale))>0.00001f||
+            std::abs(MainMapLayout::Green(actualScale)-MainMapLayout::Green(scale))>0.00001f||
+            std::abs(MainMapLayout::Red(actualBias)-MainMapLayout::Red(bias))>0.00001f||
+            std::abs(MainMapLayout::Green(actualBias)-MainMapLayout::Green(bias))>0.00001f)
         { LogBindState(tile,10,"MID-texture-or-UV-readback-mismatch");return false; }
         tile.midBound=true;
         auto* imageObject=SDK::UGameplayStatics::SpawnObject(SDK::UImage::StaticClass(),tree);
         if(!imageObject||!tile.imageOwner.Acquire(imageObject))
         { LogBindState(tile,11,"UImage-creation-or-retention-failed");return false; }
-        if(!imageObject->IsA(SDK::UImage::StaticClass())||imageObject->Outer!=tree)
+        if(!imageObject->IsA(SDK::UImage::StaticClass())||MainMapLayout::Read(MainMapLayout::OuterPrivate, imageObject)!=tree)
         { LogBindState(tile,12,"UImage-identity-validation-failed");return false; }
         tile.image=static_cast<SDK::UImage*>(imageObject);
         tile.image->SetVisibility(SDK::ESlateVisibility::Collapsed);
         tile.image->SetColorAndOpacity({1,1,1,1});
         tile.image->SetBrushFromMaterial(mid);
         tile.brushBound=true;
-        if(tile.image->Brush.ResourceObject!=mid)
+        if(MainMapLayout::Read(MainMapLayout::SlateBrushResourceObject, &MainMapLayout::Read(MainMapLayout::ImageBrush, tile.image))!=mid)
         { LogBindState(tile,13,"UImage-MID-brush-binding-failed");return false; }
         auto* slot=canvas->AddChildToCanvas(tile.image);
-        tile.attached=tile.image->Slot!=nullptr;
-        if(!slot||!slot->IsA(SDK::UCanvasPanelSlot::StaticClass())||tile.image->Slot!=slot||
-            slot->Parent!=canvas||slot->Content!=tile.image)
+        tile.attached=MainMapLayout::Read(MainMapLayout::WidgetSlot, tile.image)!=nullptr;
+        if(!slot||!slot->IsA(SDK::UCanvasPanelSlot::StaticClass())||MainMapLayout::Read(MainMapLayout::WidgetSlot, tile.image)!=slot||
+            MainMapLayout::Read(MainMapLayout::PanelSlotParent, slot)!=canvas||MainMapLayout::Read(MainMapLayout::PanelSlotContent, slot)!=tile.image)
         { LogBindState(tile,14,"UImage-canvas-attachment-failed");return false; }
         tile.presented=true;
         if(!UpdateTileGeometry(tile,tile.publication))
