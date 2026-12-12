@@ -109,10 +109,6 @@ The source code of MainMap is available in the [MainMap GitHub repository](https
 
 Contributions are welcome subject to review. External copyrightable contributions require agreement to the [Contributor Assignment and License Agreement](CLA.md) and an appropriately executed written copyright assignment before merge. See [CONTRIBUTING.md](CONTRIBUTING.md) for the limited contribution permission, execution requirements and submission process.
 
-## Contributions
-
-Contributions are welcome subject to review. External copyrightable contributions require agreement to the [Contributor Assignment and License Agreement](CLA.md) and an appropriately executed written copyright assignment before merge. See [CONTRIBUTING.md](CONTRIBUTING.md) for the limited contribution permission, execution requirements and submission process.
-
 ## Technical Documentation
 
 Developers can read the [technical architecture documentation](Docs/Architecture.md) to understand MainMap's implementation.
