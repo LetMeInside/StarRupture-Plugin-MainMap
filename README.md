@@ -66,12 +66,11 @@ All three features can be configured independently to suit your preferences.
 
 ## Requirements
 
+- StarRupture for Windows PC, version 0.4.1.
 - [AlienX Mod Loader](https://www.nexusmods.com/starrupture/mods/89) 1.25.0 or newer (plugin interface 78 or newer) for the complete MainMap and MiniMap installation.
-- [MiniMap](https://www.nexusmods.com/starrupture/mods/150) 1.3.4 or newer, with the Building Map Service ABI v1.
+- [MiniMap](https://www.nexusmods.com/starrupture/mods/150) 1.3.4 or newer for building imagery.
 
-MainMap itself requires ModLoader interface 73 (ModLoader 1.23.0 or newer). Its required MiniMap dependency requires interface 78 (ModLoader 1.25.0 or newer), so use ModLoader 1.25.0 or newer for the complete setup. MiniMap 1.3.4 is the minimum compatible release because it guarantees completed CPU images remain immutable; MiniMap 1.4.0 or newer is recommended for additional stability and shutdown improvements.
-
-MainMap uses MiniMap's separate Building Map Service ABI to obtain building imagery. MiniMap is a required dependency for building visualization and is installed separately; it is not included in the MainMap package. If MiniMap is missing or does not provide the compatible ABI, the building overlay is unavailable.
+MainMap requires ModLoader interface 73 (ModLoader 1.23.0 or newer). MiniMap requires interface 78 (ModLoader 1.25.0 or newer), so the complete installation requires ModLoader 1.25.0 or newer. MiniMap is installed separately and is not included in the MainMap package.
 
 Download compatible releases of MainMap, MiniMap, and AlienX Mod Loader.
 
