@@ -16,11 +16,17 @@ Building visualization depends on the imagery available from MiniMap; this is no
 
 ## Requirements and installation
 
-- StarRupture.
-- [AlienX Mod Loader](https://github.com/AlienXAXS/StarRupture-ModLoader).
-- [MiniMap](https://github.com/LetMeInside/StarRupture-Plugin-MiniMap), required for building visualization.
+- StarRupture for Windows PC, version 0.4.1.
+- [AlienX Mod Loader](https://github.com/AlienXAXS/StarRupture-ModLoader) 1.25.0 or newer (plugin interface 78), required by the complete MainMap and MiniMap installation.
+- [MiniMap](https://github.com/LetMeInside/StarRupture-Plugin-MiniMap) 1.3.4 or newer, required for building visualization. MiniMap 1.3.4 is the minimum because it preserves completed building images during a map session.
 
 Download the latest compatible releases of [MainMap](https://github.com/LetMeInside/StarRupture-Plugin-MainMap/releases), MiniMap, and AlienX Mod Loader. Follow the [Mod Loader installation and plugin instructions](https://github.com/AlienXAXS/StarRupture-ModLoader#installation) and the instructions supplied with the MainMap and MiniMap releases.
+
+MainMap declares its own minimum ModLoader interface through `PLUGIN_NEEDS_INTERFACE=73` in `Src/MainMap.props`; `PluginInfo` reports `PLUGIN_DECLARED_INTERFACE`. This MainMap interface requirement maps to ModLoader 1.23.0. MiniMap requires interface 78 (ModLoader 1.25.0), so the effective ModLoader requirement for the complete installation is 1.25.0 or newer. MainMap does not raise its own interface requirement to 78.
+
+The shared SDK supplies the game build CL from the selected Client or Server Game-SDK `build_cl.txt`. MainMap's client uses mandatory required native scans for its supported game functions and does not currently use the SDK plugin version-map helpers.
+
+`Src/resource.h` is the single source for MainMap's three-part plugin version. The resource script uses it for the DLL file and product versions, plugin metadata reports its string form, and the release workflow derives the GitHub tag, client ZIP name, and update manifest version from the same macros. Release notes are maintained in `RELEASE_NOTES.md` for the current release only.
 
 ## Configuration
 
@@ -43,7 +49,7 @@ MainMap owns native map integration, terrain-session and viewport management, co
 The active pipeline is:
 
 1. [BuildingLayer](../Src/Map/BuildingLayer.cpp) observes native terrain lifecycle and map visibility, retains session objects, derives the clipped visible world rectangle, and coordinates viewport updates, rendering, layout, and cleanup.
-2. [BuildingMapRemote](../Src/Map/BuildingMapRemote.h) discovers `MiniMap_GetBuildingMapServiceABI`, validates its service table, and manages opaque collector and viewport handles. It polls completed Section images and copies their RGBA8 pixels into MainMap-owned buffers; provider objects and scheduling remain in MiniMap.
+2. [BuildingMapRemote](../Src/Map/BuildingMapRemote.h) receives completed building images from MiniMap and copies their pixels into MainMap-owned buffers. MiniMap retains ownership of building discovery, image production, scheduling, and provider resources. MainMap packages do not bundle MiniMap.
 3. [BuildingMapTarget](../Src/Map/BuildingMapTarget.h), using [BuildingMapGridPlanner](../Src/Map/BuildingMapGridPlanner.h), imports source images and prepares a bounded composite grid with six physical target slots. MainMap owns these render targets and the source texture/material resources. Changed assignments and source observations drive recomposition; physical targets can be reused within the terrain session.
 4. [BuildingMapPresentation](../Src/Map/BuildingMapPresentation.h) binds eligible composites to presentation materials and creates segment-local cropped images where composite bounds overlap native terrain segments. The images sit above terrain and beneath native Fog of War. Crops follow each composite's world bounds while native map transforms and clipping remain in control.
 

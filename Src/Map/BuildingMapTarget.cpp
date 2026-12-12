@@ -13,6 +13,7 @@
 #include <limits>
 #include <new>
 #include <utility>
+#include "Native/RuntimeLayout.h"
 
 namespace MainMapBuildingMap
 {
@@ -287,7 +288,7 @@ namespace MainMapBuildingMap
         }
         auto* texture = static_cast<SDK::UTexture2D*>(created);
         return texture->Blueprint_GetSizeX() == static_cast<UC::int32>(image.Width) &&
-            texture->Blueprint_GetSizeY() == static_cast<UC::int32>(image.Height) && texture->SRGB != 0;
+            texture->Blueprint_GetSizeY() == static_cast<UC::int32>(image.Height) && MainMapLayout::Read(MainMapLayout::TextureSRGB, texture) != 0;
     }
 
     /** Creates the exact-size linear float target and checks all exposed format flags. */
@@ -295,10 +296,10 @@ namespace MainMapBuildingMap
         const SectionImage& image, ResourceSet& resources)
     {
         SDK::FLinearColor clearColor{};
-        clearColor.R = 0.0f;
-        clearColor.G = 0.0f;
-        clearColor.B = 0.0f;
-        clearColor.A = 1.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorRed, &clearColor) = 0.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorGreen, &clearColor) = 0.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorBlue, &clearColor) = 0.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorAlpha, &clearColor) = 1.0f;
         auto* target = SDK::UKismetRenderingLibrary::CreateRenderTarget2D(worldContext,
             static_cast<UC::int32>(image.Width), static_cast<UC::int32>(image.Height),
             SDK::ETextureRenderTargetFormat::RTF_RGBA16f, clearColor, false, false);
@@ -307,12 +308,12 @@ namespace MainMapBuildingMap
         {
             return false;
         }
-        return target->SizeX == static_cast<UC::int32>(image.Width) &&
-            target->SizeY == static_cast<UC::int32>(image.Height) &&
-            target->RenderTargetFormat == SDK::ETextureRenderTargetFormat::RTF_RGBA16f &&
-            target->bForceLinearGamma != 0 && target->bAutoGenerateMips == 0 &&
-            target->ClearColor.R == 0.0f && target->ClearColor.G == 0.0f &&
-            target->ClearColor.B == 0.0f && target->ClearColor.A == 1.0f;
+        return MainMapLayout::Read(MainMapLayout::RenderTargetSizeX, target) == static_cast<UC::int32>(image.Width) &&
+            MainMapLayout::Read(MainMapLayout::RenderTargetSizeY, target) == static_cast<UC::int32>(image.Height) &&
+            MainMapLayout::Read(MainMapLayout::RenderTargetFormat, target) == SDK::ETextureRenderTargetFormat::RTF_RGBA16f &&
+            MainMapLayout::Read(MainMapLayout::RenderTargetForceLinearGamma, target) != 0 && MainMapLayout::Read(MainMapLayout::RenderTargetAutoGenerateMips, target) == 0 &&
+            MainMapLayout::Read(MainMapLayout::LinearColorRed, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 0.0f && MainMapLayout::Read(MainMapLayout::LinearColorGreen, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 0.0f &&
+            MainMapLayout::Read(MainMapLayout::LinearColorBlue, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 0.0f && MainMapLayout::Read(MainMapLayout::LinearColorAlpha, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 1.0f;
     }
 
     /** Loads the retained parent once, binds SpriteAtlas, and verifies the instance value. */
@@ -386,20 +387,20 @@ namespace MainMapBuildingMap
         ResourceSet& resources)
     {
         SDK::FLinearColor clearColor{};
-        clearColor.R = 0.0f;
-        clearColor.G = 0.0f;
-        clearColor.B = 0.0f;
-        clearColor.A = 1.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorRed, &clearColor) = 0.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorGreen, &clearColor) = 0.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorBlue, &clearColor) = 0.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorAlpha, &clearColor) = 1.0f;
         auto* target = SDK::UKismetRenderingLibrary::CreateRenderTarget2D(worldContext,
             kCompositeTargetSize, kCompositeTargetSize,
             SDK::ETextureRenderTargetFormat::RTF_RGBA16f, clearColor, false, false);
         if (!target || !target->IsA(SDK::UTextureRenderTarget2D::StaticClass()) ||
             !resources.RenderTarget.Acquire(target)) return false;
-        return target->SizeX == kCompositeTargetSize && target->SizeY == kCompositeTargetSize &&
-            target->RenderTargetFormat == SDK::ETextureRenderTargetFormat::RTF_RGBA16f &&
-            target->bForceLinearGamma != 0 && target->bAutoGenerateMips == 0 &&
-            target->ClearColor.R == 0.0f && target->ClearColor.G == 0.0f &&
-            target->ClearColor.B == 0.0f && target->ClearColor.A == 1.0f;
+        return MainMapLayout::Read(MainMapLayout::RenderTargetSizeX, target) == kCompositeTargetSize && MainMapLayout::Read(MainMapLayout::RenderTargetSizeY, target) == kCompositeTargetSize &&
+            MainMapLayout::Read(MainMapLayout::RenderTargetFormat, target) == SDK::ETextureRenderTargetFormat::RTF_RGBA16f &&
+            MainMapLayout::Read(MainMapLayout::RenderTargetForceLinearGamma, target) != 0 && MainMapLayout::Read(MainMapLayout::RenderTargetAutoGenerateMips, target) == 0 &&
+            MainMapLayout::Read(MainMapLayout::LinearColorRed, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 0.0f && MainMapLayout::Read(MainMapLayout::LinearColorGreen, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 0.0f &&
+            MainMapLayout::Read(MainMapLayout::LinearColorBlue, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 0.0f && MainMapLayout::Read(MainMapLayout::LinearColorAlpha, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 1.0f;
     }
 
     /** Clears, begins, draws two full-extent triangles, and always ends a valid Canvas context. */
@@ -413,19 +414,19 @@ namespace MainMapBuildingMap
             return false;
         }
         SDK::FLinearColor clearColor{};
-        clearColor.R = 0.0f;
-        clearColor.G = 0.0f;
-        clearColor.B = 0.0f;
-        clearColor.A = 1.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorRed, &clearColor) = 0.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorGreen, &clearColor) = 0.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorBlue, &clearColor) = 0.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorAlpha, &clearColor) = 1.0f;
         SDK::UKismetRenderingLibrary::ClearRenderTarget2D(worldContext, target, clearColor);
         SDK::UCanvas* canvas = nullptr;
         SDK::FVector2D canvasSize{};
         SDK::FDrawToRenderTargetContext context{};
         SDK::UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(worldContext, target,
             &canvas, &canvasSize, &context);
-        if (!canvas || context.RenderTarget != target)
+        if (!canvas || MainMapLayout::Read(MainMapLayout::DrawContextRenderTarget, &context) != target)
         {
-            if (canvas || context.RenderTarget)
+            if (canvas || MainMapLayout::Read(MainMapLayout::DrawContextRenderTarget, &context))
             {
                 SDK::UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(worldContext, context);
             }
@@ -654,16 +655,16 @@ namespace MainMapBuildingMap
     {
         if (!target) return false;
         SDK::FLinearColor clearColor{};
-        clearColor.R = 0.0f;
-        clearColor.G = 0.0f;
-        clearColor.B = 0.0f;
-        clearColor.A = 1.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorRed, &clearColor) = 0.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorGreen, &clearColor) = 0.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorBlue, &clearColor) = 0.0f;
+        MainMapLayout::Read(MainMapLayout::LinearColorAlpha, &clearColor) = 1.0f;
         SDK::UKismetRenderingLibrary::ClearRenderTarget2D(worldContext, target, clearColor);
         SDK::FVector2D canvasSize{};
         SDK::UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(worldContext, target,
             &canvas, &canvasSize, &context);
-        if (canvas && context.RenderTarget == target) return true;
-        if (canvas || context.RenderTarget)
+        if (canvas && MainMapLayout::Read(MainMapLayout::DrawContextRenderTarget, &context) == target) return true;
+        if (canvas || MainMapLayout::Read(MainMapLayout::DrawContextRenderTarget, &context))
         {
             SDK::UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(worldContext, context);
         }
@@ -762,15 +763,15 @@ namespace MainMapBuildingMap
         const SDK::FVector2D& position1, const SDK::FVector2D& uv1,
         const SDK::FVector2D& position2, const SDK::FVector2D& uv2) noexcept
     {
-        triangle.V0_Pos = position0;
-        triangle.V0_UV = uv0;
-        triangle.V0_Color = {1.0f, 1.0f, 1.0f, 1.0f};
-        triangle.V1_Pos = position1;
-        triangle.V1_UV = uv1;
-        triangle.V1_Color = {1.0f, 1.0f, 1.0f, 1.0f};
-        triangle.V2_Pos = position2;
-        triangle.V2_UV = uv2;
-        triangle.V2_Color = {1.0f, 1.0f, 1.0f, 1.0f};
+        MainMapLayout::Read(MainMapLayout::CanvasUVTriV0Position, &triangle) = position0;
+        MainMapLayout::Read(MainMapLayout::CanvasUVTriV0UV, &triangle) = uv0;
+        MainMapLayout::Read(MainMapLayout::CanvasUVTriV0Color, &triangle) = {1.0f, 1.0f, 1.0f, 1.0f};
+        MainMapLayout::Read(MainMapLayout::CanvasUVTriV1Position, &triangle) = position1;
+        MainMapLayout::Read(MainMapLayout::CanvasUVTriV1UV, &triangle) = uv1;
+        MainMapLayout::Read(MainMapLayout::CanvasUVTriV1Color, &triangle) = {1.0f, 1.0f, 1.0f, 1.0f};
+        MainMapLayout::Read(MainMapLayout::CanvasUVTriV2Position, &triangle) = position2;
+        MainMapLayout::Read(MainMapLayout::CanvasUVTriV2UV, &triangle) = uv2;
+        MainMapLayout::Read(MainMapLayout::CanvasUVTriV2Color, &triangle) = {1.0f, 1.0f, 1.0f, 1.0f};
     }
 
     /** Releases an instance before its input and target, keeping failed lease records intact. */
@@ -1171,11 +1172,17 @@ namespace MainMapBuildingMap
         std::uint32_t drawSubmissions, bool submitted, bool committed,
         const char* result) noexcept
     {
-        LOG_INFO("MainMap grid composite: result=%s epoch=%llu slot=%u N=%lld tile=%lld,%lld assignment=%llu section-draw-calls=%u canvas-submitted=%u cpu-committed=%u content-generation=%llu",
+        const auto slotIndex = assignment.PhysicalSlotIndex;
+        const auto* target = slotIndex < compositeTargets_.size()
+            ? static_cast<SDK::UTextureRenderTarget2D*>(compositeTargets_[slotIndex].Resources.RenderTarget.Get())
+            : nullptr;
+        LOG_INFO("MainMap grid composite: result=%s epoch=%llu slot=%u N=%lld tile=%lld,%lld assignment=%llu target=%p target-size=%dx%d target-format=%d section-draw-calls=%u canvas-submitted=%u cpu-committed=%u content-generation=%llu render-completion=unobserved",
             result ? result : "unknown", static_cast<unsigned long long>(assignment.SessionEpoch),
             assignment.PhysicalSlotIndex, static_cast<long long>(assignment.Tile.GroupingN),
             static_cast<long long>(assignment.Tile.X), static_cast<long long>(assignment.Tile.Y),
-            static_cast<unsigned long long>(assignment.AssignmentGeneration), drawSubmissions,
+            static_cast<unsigned long long>(assignment.AssignmentGeneration),
+            static_cast<const void*>(target), target ? MainMapLayout::Read(MainMapLayout::RenderTargetSizeX, target) : 0, target ? MainMapLayout::Read(MainMapLayout::RenderTargetSizeY, target) : 0,
+            target ? static_cast<int>(MainMapLayout::Read(MainMapLayout::RenderTargetFormat, target)) : -1, drawSubmissions,
             submitted ? 1u : 0u, committed ? 1u : 0u,
             static_cast<unsigned long long>(assignment.CommittedContentGeneration));
     }
@@ -1753,11 +1760,11 @@ namespace MainMapBuildingMap
         const SDK::UTextureRenderTarget2D* target) noexcept
     {
         return target && target->IsA(SDK::UTextureRenderTarget2D::StaticClass()) &&
-            target->SizeX == kCompositeTargetSize && target->SizeY == kCompositeTargetSize &&
-            target->RenderTargetFormat == SDK::ETextureRenderTargetFormat::RTF_RGBA16f &&
-            target->bForceLinearGamma != 0 && target->bAutoGenerateMips == 0 &&
-            target->ClearColor.R == 0.0f && target->ClearColor.G == 0.0f &&
-            target->ClearColor.B == 0.0f && target->ClearColor.A == 1.0f;
+            MainMapLayout::Read(MainMapLayout::RenderTargetSizeX, target) == kCompositeTargetSize && MainMapLayout::Read(MainMapLayout::RenderTargetSizeY, target) == kCompositeTargetSize &&
+            MainMapLayout::Read(MainMapLayout::RenderTargetFormat, target) == SDK::ETextureRenderTargetFormat::RTF_RGBA16f &&
+            MainMapLayout::Read(MainMapLayout::RenderTargetForceLinearGamma, target) != 0 && MainMapLayout::Read(MainMapLayout::RenderTargetAutoGenerateMips, target) == 0 &&
+            MainMapLayout::Read(MainMapLayout::LinearColorRed, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 0.0f && MainMapLayout::Read(MainMapLayout::LinearColorGreen, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 0.0f &&
+            MainMapLayout::Read(MainMapLayout::LinearColorBlue, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 0.0f && MainMapLayout::Read(MainMapLayout::LinearColorAlpha, &MainMapLayout::Read(MainMapLayout::RenderTargetClearColor, target)) == 1.0f;
     }
 
     /** Retires cached textures outside the current successfully accepted demand and assignments. */

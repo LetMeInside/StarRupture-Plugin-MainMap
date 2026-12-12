@@ -7,6 +7,7 @@ EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Client Debug|x64 = Client Debug|x64
+		Client Debug Experimental|x64 = Client Debug Experimental|x64
 		Client Release|x64 = Client Release|x64
 		Debug|x64 = Debug|x64
 		Release|x64 = Release|x64
@@ -16,6 +17,8 @@ Global
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
 		{BBDF0DC8-ABE2-484E-AC18-5F9341B976EB}.Client Debug|x64.ActiveCfg = Client Debug|x64
 		{BBDF0DC8-ABE2-484E-AC18-5F9341B976EB}.Client Debug|x64.Build.0 = Client Debug|x64
+		{BBDF0DC8-ABE2-484E-AC18-5F9341B976EB}.Client Debug Experimental|x64.ActiveCfg = Client Debug Experimental|x64
+		{BBDF0DC8-ABE2-484E-AC18-5F9341B976EB}.Client Debug Experimental|x64.Build.0 = Client Debug Experimental|x64
 		{BBDF0DC8-ABE2-484E-AC18-5F9341B976EB}.Client Release|x64.ActiveCfg = Client Release|x64
 		{BBDF0DC8-ABE2-484E-AC18-5F9341B976EB}.Client Release|x64.Build.0 = Client Release|x64
 		{BBDF0DC8-ABE2-484E-AC18-5F9341B976EB}.Debug|x64.ActiveCfg = Debug|x64

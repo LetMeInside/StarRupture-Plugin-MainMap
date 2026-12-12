@@ -1,6 +1,21 @@
 // Owns native terrain admission, clipped world geometry, and composite-grid presentation ordering.
 #include "BuildingLayer.h"
+#include "Native/RuntimeLayout.h"
 #if defined(_DEBUG)
+        /** Holds borrowed identities and visibility predicates for one diagnostic sample only. */
+        struct MenuLifecycleSample final
+        {
+            SDK::UObject* world = nullptr;
+            SDK::UObject* terrain = nullptr;
+            SDK::UObject* menu = nullptr;
+            SDK::UObject* area = nullptr;
+            SDK::UObject* menuTree = nullptr;
+            SDK::UObject* terrainTree = nullptr;
+            SDK::UObject* canvas = nullptr;
+            unsigned predicateBits = 0;
+            bool presentationEligible = false;
+        };
+
 #include "BuildingMapGeometryDiagnostics.h"
 #endif
 #include "BuildingMapRemote.h"
@@ -37,6 +52,7 @@ namespace
     // Ignore 0.001% sampling noise while allowing gradual scale changes to accumulate.
     constexpr double kScaleChangeRelativeTolerance=1.0e-5;
     constexpr std::chrono::milliseconds kZoomSettleDuration{250};
+    bool IsInstance(SDK::UObject* object);
 
     struct Session final
     {
@@ -61,6 +77,145 @@ namespace
         uint64_t diagnosticCleanupDeferrals=0;
         const char* closingReason=nullptr;
 
+#if defined(_DEBUG)
+        /** Logs provider and first-image readiness changes against this native map area. */
+        void ObserveBuildingReadiness(const MainMapBuildingMap::BuildingMapRemote& remote, bool opened)
+        {
+            const auto availability = remote.GetAvailability();
+            const auto poll = remote.GetPollState();
+            const bool hasImages = !remote.Images().empty();
+            if (!opened && availability == _lastAvailability && poll == _lastPoll && hasImages == _hadImages)
+                return;
+            _lastAvailability = availability;
+            _lastPoll = poll;
+            _hadImages = hasImages;
+            const auto* menu = static_cast<SDK::UCrUW_MapMenu*>(owningMenu.Get());
+            LOG_INFO("MainMap: BuildingMap external readiness epoch=%llu world=%p menu=%p area=%p opened=%u availability=%u poll=%u images=%llu noImage=%llu sourceRevision=%llu",
+                static_cast<unsigned long long>(epoch), static_cast<void*>(world.Get()),
+                static_cast<const void*>(menu), static_cast<void*>(MainMapLayout::Read(MainMapLayout::MapMenuMapArea, menu)),
+                static_cast<unsigned>(opened),
+                static_cast<unsigned>(availability), static_cast<unsigned>(poll),
+                static_cast<unsigned long long>(remote.Images().size()),
+                static_cast<unsigned long long>(remote.NoImageSections().size()),
+                static_cast<unsigned long long>(remote.GetSourceObservationRevision()));
+        }
+
+        /** Samples native menu identity and presentation predicates around original menu lifecycle calls. */
+        void ReportMenuLifecycle(SDK::UObject* object, const char* phase, bool force)
+        {
+            MenuLifecycleSample sample{};
+            if (!CaptureMenuLifecycleSample(object, sample)) return;
+            const std::uint64_t identityHash = HashMenuLifecycleIdentities(sample);
+            const bool changed = !_hasMenuLifecycleSample || identityHash != _menuLifecycleIdentityHash ||
+                sample.predicateBits != _menuLifecyclePredicateBits;
+            if (force || changed || _menuLifecycleSamples < 48) LogMenuLifecycleSample(sample, phase);
+            if ((sample.predicateBits & 1u) != 0 && !_lastMenuActive)
+            {
+                ++_menuOpening;
+                LOG_INFO("MainMap lifecycle: first active menu tick epoch=%llu opening=%llu menu=%p",
+                    static_cast<unsigned long long>(epoch),
+                    static_cast<unsigned long long>(_menuOpening), sample.menu);
+            }
+            _lastMenuActive = (sample.predicateBits & 1u) != 0;
+            _menuLifecycleIdentityHash = identityHash;
+            _menuLifecyclePredicateBits = sample.predicateBits;
+            _hasMenuLifecycleSample = true;
+            ++_menuLifecycleSamples;
+        }
+
+        /** Starts the next opening correlation after the original deactivation returns. */
+        void MarkNativeMenuDeactivated() noexcept
+        {
+            _lastMenuActive = false;
+        }
+
+        /** Captures only already-admitted native objects and never retains a borrowed pointer. */
+        bool CaptureMenuLifecycleSample(SDK::UObject* object, MenuLifecycleSample& sample)
+        {
+            if (!MainMapNative::IsGameThread() || !object || !IsInstance(object) ||
+                !object->IsA(SDK::UCrUW_MapMenu::StaticClass())) return false;
+            auto* menu = static_cast<SDK::UCrUW_MapMenu*>(object);
+            auto* areaObject = MainMapLayout::Read(MainMapLayout::MapMenuMapArea, menu);
+            auto* menuTreeObject = MainMapLayout::Read(MainMapLayout::UserWidgetTree, menu);
+            auto* terrainObject = this->terrain.Get();
+            auto* terrainWidget = terrainObject && IsInstance(terrainObject) &&
+                terrainObject->IsA(SDK::UCrUW_MapMenuTerrain::StaticClass())
+                ? static_cast<SDK::UCrUW_MapMenuTerrain*>(terrainObject) : nullptr;
+            auto* terrainTreeObject = terrainWidget ? MainMapLayout::Read(MainMapLayout::UserWidgetTree, terrainWidget) : nullptr;
+            auto* canvasObject = terrainWidget ? MainMapLayout::Read(MainMapLayout::CanvasPanelTerrain, terrainWidget) : nullptr;
+            auto* canvas = canvasObject && IsInstance(canvasObject) &&
+                canvasObject->IsA(SDK::UCanvasPanel::StaticClass())
+                ? static_cast<SDK::UCanvasPanel*>(canvasObject) : nullptr;
+            auto* area = areaObject && IsInstance(areaObject) &&
+                areaObject->IsA(SDK::UCrUW_MapMenuMapArea::StaticClass())
+                ? static_cast<SDK::UCrUW_MapMenuMapArea*>(areaObject) : nullptr;
+            const bool active = menu->IsActivated();
+            const bool menuVisible = menu->IsVisible();
+            const bool menuRendered = menu->IsRendered();
+            const bool areaVisible = area && area->IsVisible();
+            const bool areaRendered = area && area->IsRendered();
+            const bool terrainVisible = terrainWidget && terrainWidget->IsVisible();
+            const bool terrainRendered = terrainWidget && terrainWidget->IsRendered();
+            const bool canvasVisible = canvas && canvas->IsVisible();
+            const bool canvasRendered = canvas && canvas->IsRendered();
+            bool presentationEligible = false;
+            if (owningMenu.Get() == object)
+            {
+                MainMapBuildingLayer::ConsumerContext context{};
+                presentationEligible = MainMapBuildingLayer::TryGetConsumerContext(context);
+            }
+            sample = {world.Get(), terrainObject, object, areaObject, menuTreeObject,
+                terrainTreeObject, canvasObject, 0, presentationEligible};
+            sample.predicateBits = static_cast<unsigned>(active) |
+                (static_cast<unsigned>(menuVisible) << 1) | (static_cast<unsigned>(menuRendered) << 2) |
+                (static_cast<unsigned>(areaVisible) << 3) | (static_cast<unsigned>(areaRendered) << 4) |
+                (static_cast<unsigned>(terrainVisible) << 5) | (static_cast<unsigned>(terrainRendered) << 6) |
+                (static_cast<unsigned>(canvasVisible) << 7) | (static_cast<unsigned>(canvasRendered) << 8) |
+                (static_cast<unsigned>(presentationEligible) << 9);
+            return true;
+        }
+
+        /** Hashes borrowed identity values for bounded change detection without retaining UObject leases. */
+        std::uint64_t HashMenuLifecycleIdentities(const MenuLifecycleSample& sample) const noexcept
+        {
+            const SDK::UObject* identities[] = {sample.world, sample.terrain, sample.menu,
+                sample.area, sample.menuTree, sample.terrainTree, sample.canvas};
+            std::uint64_t identityHash = 1469598103934665603ull;
+            for (std::size_t index = 0; index < 7; ++index)
+            {
+                identityHash ^= reinterpret_cast<std::uintptr_t>(identities[index]);
+                identityHash *= 1099511628211ull;
+            }
+            return identityHash;
+        }
+
+        /** Emits pointer identities and predicates for one selected lifecycle sample. */
+        void LogMenuLifecycleSample(const MenuLifecycleSample& sample, const char* phase) const
+        {
+            const unsigned bits = sample.predicateBits;
+            LOG_INFO("MainMap lifecycle: phase=%s epoch=%llu opening=%llu world=%p terrain=%p menu=%p area=%p menuTree=%p terrainTree=%p canvas=%p active=%u menuVisible=%u menuRendered=%u areaVisible=%u areaRendered=%u terrainVisible=%u terrainRendered=%u canvasVisible=%u canvasRendered=%u presentationEligible=%u sample=%llu",
+                phase, static_cast<unsigned long long>(epoch),
+                static_cast<unsigned long long>(_menuOpening), sample.world, sample.terrain,
+                sample.menu, sample.area, sample.menuTree, sample.terrainTree, sample.canvas,
+                bits & 1u, (bits >> 1) & 1u, (bits >> 2) & 1u, (bits >> 3) & 1u,
+                (bits >> 4) & 1u, (bits >> 5) & 1u, (bits >> 6) & 1u,
+                (bits >> 7) & 1u, (bits >> 8) & 1u, (bits >> 9) & 1u,
+                static_cast<unsigned long long>(_menuLifecycleSamples));
+        }
+
+    private:
+        MainMapBuildingMap::BuildingMapRemote::Availability _lastAvailability{};
+        MainMapBuildingMap::BuildingMapRemote::PollState _lastPoll{};
+        bool _hadImages = false;
+        std::uint64_t _menuLifecycleIdentityHash = 0;
+        unsigned _menuLifecyclePredicateBits = 0;
+        std::uint64_t _menuLifecycleSamples = 0;
+        std::uint64_t _menuOpening = 0;
+        bool _hasMenuLifecycleSample = false;
+        bool _lastMenuActive = false;
+
+    public:
+#endif
         /** Retires current presentation and preserves completion until a later presentation update begins. */
         bool RetirePresentation()
         {
@@ -136,18 +291,16 @@ namespace
     bool FinitePoint(const Point& p) { return std::isfinite(p.x)&&std::isfinite(p.y); }
     bool Positive(const Rect& r)
     { return std::isfinite(r.minX)&&std::isfinite(r.minY)&&std::isfinite(r.maxX)&&std::isfinite(r.maxY)&&r.maxX>r.minX&&r.maxY>r.minY; }
-    bool IsInstance(SDK::UObject* object);
-
     bool GeometryRect(const SDK::FGeometry& geometry, Rect& out)
     {
         const auto size=SDK::USlateBlueprintLibrary::GetLocalSize(geometry);
-        if(!std::isfinite(size.X)||!std::isfinite(size.Y)||size.X<=0||size.Y<=0) return false;
-        const SDK::FVector2D local[4]={{0,0},{size.X,0},{size.X,size.Y},{0,size.Y}};
+        if(!std::isfinite(MainMapLayout::X(size))||!std::isfinite(MainMapLayout::Y(size))||MainMapLayout::X(size)<=0||MainMapLayout::Y(size)<=0) return false;
+        const SDK::FVector2D local[4]={{0,0},{MainMapLayout::X(size),0},{MainMapLayout::X(size),MainMapLayout::Y(size)},{0,MainMapLayout::Y(size)}};
         Point corners[4]{};
         for(int i=0;i<4;++i)
         {
             const auto p=SDK::USlateBlueprintLibrary::LocalToAbsolute(geometry,local[i]);
-            corners[i]={p.X,p.Y};
+            corners[i]={MainMapLayout::X(p),MainMapLayout::Y(p)};
             if(!FinitePoint(corners[i])) return false;
         }
         for(int i=0;i<4;++i)
@@ -200,8 +353,8 @@ namespace
         const auto forbidden=SDK::EObjectFlags::ClassDefaultObject | SDK::EObjectFlags::ArchetypeObject |
             SDK::EObjectFlags::InheritableComponentTemplate | SDK::EObjectFlags::BeginDestroyed |
             SDK::EObjectFlags::FinishDestroyed;
-        for (int depth=0; object && depth<32; ++depth,object=object->Outer)
-            if ((static_cast<unsigned>(object->Flags) & static_cast<unsigned>(forbidden))!=0) return false;
+        for (int depth=0; object && depth<32; ++depth,object=MainMapLayout::Read(MainMapLayout::OuterPrivate, object))
+            if ((static_cast<unsigned>(MainMapLayout::Read(MainMapLayout::ObjectFlags, object)) & static_cast<unsigned>(forbidden))!=0) return false;
         return object==nullptr;
     }
 
@@ -236,7 +389,7 @@ namespace
             {
                 const auto terminating = SDK::EObjectFlags::BeginDestroyed |
                     SDK::EObjectFlags::FinishDestroyed;
-                if ((static_cast<unsigned>(candidate->Flags) &
+                if ((static_cast<unsigned>(MainMapLayout::Read(MainMapLayout::ObjectFlags, candidate)) &
                     static_cast<unsigned>(terminating)) != 0 || !candidate->bIsActive)
                     return false;
             }
@@ -253,13 +406,13 @@ namespace
         if (!IsCurrentTerrainWorld(terrain, world))
             return false;
 
-        auto* menuTree = candidate->WidgetTree;
-        auto* area = candidate->MapMenuMapArea;
-        auto* terrainTree = terrain->WidgetTree;
+        auto* menuTree = MainMapLayout::Read(MainMapLayout::UserWidgetTree, candidate);
+        auto* area = MainMapLayout::Read(MainMapLayout::MapMenuMapArea, candidate);
+        auto* terrainTree = MainMapLayout::Read(MainMapLayout::UserWidgetTree, terrain);
         if (!menuTree || !area || !terrainTree || !IsInstance(menuTree) ||
             !IsInstance(area) || !IsInstance(terrainTree) ||
-            menuTree->Outer != candidate || area->Outer != menuTree ||
-            terrainTree->Outer != terrain || area->MapMenuTerrain != terrain ||
+            MainMapLayout::Read(MainMapLayout::OuterPrivate, menuTree) != candidate || MainMapLayout::Read(MainMapLayout::OuterPrivate, area) != menuTree ||
+            MainMapLayout::Read(MainMapLayout::OuterPrivate, terrainTree) != terrain || MainMapLayout::Read(MainMapLayout::MapMenuTerrain, area) != terrain ||
             (g_session->owningMenu.Get() && g_session->owningMenu.Get() != candidate))
             return false;
 
@@ -281,15 +434,15 @@ namespace
             !IsInstance(terrain)||!terrain->IsA(SDK::UCrUW_MapMenuTerrain::StaticClass())||
             !terrain->IsVisible()||!terrain->IsRendered()) return false;
 
-        auto* treeObject=terrain->Outer;
+        auto* treeObject=MainMapLayout::Read(MainMapLayout::OuterPrivate, terrain);
         if(!treeObject||!IsInstance(treeObject)||!treeObject->IsA(SDK::UWidgetTree::StaticClass())) return false;
         auto* tree=static_cast<SDK::UWidgetTree*>(treeObject);
-        auto* areaObject=tree->Outer;
+        auto* areaObject=MainMapLayout::Read(MainMapLayout::OuterPrivate, tree);
         if(!areaObject||!IsInstance(areaObject)||!areaObject->IsA(SDK::UWBP_MapMenuMapArea_C::StaticClass())) return false;
         auto* area=static_cast<SDK::UCrUW_MapMenuMapArea*>(areaObject);
-        if(area->WidgetTree!=tree||area->MapMenuTerrain!=terrain) return false;
+        if(MainMapLayout::Read(MainMapLayout::UserWidgetTree, area)!=tree||MainMapLayout::Read(MainMapLayout::MapMenuTerrain, area)!=terrain) return false;
 
-        auto* canvas=area->CanvasPanelMapArea;
+        auto* canvas=MainMapLayout::Read(MainMapLayout::CanvasPanelMapArea, area);
         if(!canvas||!IsInstance(canvas)||!canvas->IsA(SDK::UCanvasPanel::StaticClass())||
             terrain->GetParent()!=canvas||!area->IsVisible()||!area->IsRendered()||
             !canvas->IsVisible()||!canvas->IsRendered()) return false;
@@ -319,7 +472,7 @@ namespace
         {
             const auto local=SDK::USlateBlueprintLibrary::AbsoluteToLocal(terrainGeometry,
                 {static_cast<float>(absolute[i].x),static_cast<float>(absolute[i].y)});
-            const Point point{local.X,local.Y};
+            const Point point{MainMapLayout::X(local),MainMapLayout::Y(local)};
             if(!FinitePoint(point)) return false;
             if(i==0) localBounds={point.x,point.y,point.x,point.y};
             else
@@ -333,10 +486,11 @@ namespace
         if(!Positive(localBounds)) return false;
 
         auto* settings=SDK::UCrMapMenuDevSettings::GetDefaultObj();
-        auto* terrainData=settings?settings->TerrainData.Get():nullptr;
+        SDK::UCrMapMenuTerrainData* terrainData=settings?MainMapLayout::Read(MainMapLayout::TerrainData, settings).Get():nullptr;
         if(!terrainData||!IsInstance(terrainData)||!terrainData->IsA(SDK::UCrMapMenuTerrainData::StaticClass())) return false;
-        const double originX=terrainData->MapTerrainTopLeftPivotPoint.X;
-        const double originY=terrainData->MapTerrainTopLeftPivotPoint.Y;
+        const auto& terrainOrigin = MainMapLayout::Read(MainMapLayout::MapTerrainTopLeftPivotPoint, terrainData);
+        const double originX=MainMapLayout::Read(MainMapLayout::Vector3fX, &terrainOrigin);
+        const double originY=MainMapLayout::Read(MainMapLayout::Vector3fY, &terrainOrigin);
         MainMapBuildingLayer::WorldRect result{originX+localBounds.minX*100.0,originY+localBounds.minY*100.0,
             originX+localBounds.maxX*100.0,originY+localBounds.maxY*100.0};
         if(!std::isfinite(result.minX)||!std::isfinite(result.minY)||
@@ -460,28 +614,28 @@ namespace MainMapBuildingLayer
         { LogSessionGate(session.diagnosticContextRejections,3,"consumer context rejected",&session,"world-missing-or-replaced");return false; }
         if(!IsInstance(world) || !IsInstance(terrain))
         { LogSessionGate(session.diagnosticContextRejections,4,"consumer context rejected",&session,"world-or-terrain-instance-invalid");return false; }
-        auto* treeObject=terrain->Outer;
+        auto* treeObject=MainMapLayout::Read(MainMapLayout::OuterPrivate, terrain);
         if(!treeObject || !IsInstance(treeObject) || !treeObject->IsA(SDK::UWidgetTree::StaticClass()))
         { LogSessionGate(session.diagnosticContextRejections,5,"consumer context rejected",&session,"terrain-outer-not-live-widget-tree");return false; }
         auto* tree=static_cast<SDK::UWidgetTree*>(treeObject);
-        auto* areaObject=tree->Outer;
+        auto* areaObject=MainMapLayout::Read(MainMapLayout::OuterPrivate, tree);
         if(!areaObject || !IsInstance(areaObject) || !areaObject->IsA(SDK::UWBP_MapMenuMapArea_C::StaticClass()))
         { LogSessionGate(session.diagnosticContextRejections,6,"consumer context rejected",&session,"tree-outer-not-live-map-area");return false; }
         auto* area=static_cast<SDK::UCrUW_MapMenuMapArea*>(areaObject);
-        if(area->WidgetTree!=tree || area->MapMenuTerrain!=terrain ||
-            !area->CanvasPanelMapArea || !IsInstance(area->CanvasPanelMapArea) ||
-            !area->CanvasPanelMapArea->IsA(SDK::UCanvasPanel::StaticClass()) ||
-            terrain->GetParent()!=area->CanvasPanelMapArea)
+        if(MainMapLayout::Read(MainMapLayout::UserWidgetTree, area)!=tree || MainMapLayout::Read(MainMapLayout::MapMenuTerrain, area)!=terrain ||
+            !MainMapLayout::Read(MainMapLayout::CanvasPanelMapArea, area) || !IsInstance(MainMapLayout::Read(MainMapLayout::CanvasPanelMapArea, area)) ||
+            !MainMapLayout::Read(MainMapLayout::CanvasPanelMapArea, area)->IsA(SDK::UCanvasPanel::StaticClass()) ||
+            terrain->GetParent()!=MainMapLayout::Read(MainMapLayout::CanvasPanelMapArea, area))
         { LogSessionGate(session.diagnosticContextRejections,7,"consumer context rejected",&session,"map-area-widget-links");return false; }
-        auto* menuTreeObject=area->Outer;
+        auto* menuTreeObject=MainMapLayout::Read(MainMapLayout::OuterPrivate, area);
         if(!menuTreeObject || !IsInstance(menuTreeObject) || !menuTreeObject->IsA(SDK::UWidgetTree::StaticClass()))
         { LogSessionGate(session.diagnosticContextRejections,8,"consumer context rejected",&session,"area-outer-not-live-menu-tree");return false; }
         auto* menuTree=static_cast<SDK::UWidgetTree*>(menuTreeObject);
-        auto* menuObject=menuTree->Outer;
+        auto* menuObject=MainMapLayout::Read(MainMapLayout::OuterPrivate, menuTree);
         if(!menuObject || !IsInstance(menuObject) || !menuObject->IsA(SDK::UCrUW_MapMenu::StaticClass()))
         { LogSessionGate(session.diagnosticContextRejections,9,"consumer context rejected",&session,"menu-tree-outer-not-live-menu");return false; }
         auto* menu=static_cast<SDK::UCrUW_MapMenu*>(menuObject);
-        if(menu->WidgetTree!=menuTree || menu->MapMenuMapArea!=area)
+        if(MainMapLayout::Read(MainMapLayout::UserWidgetTree, menu)!=menuTree || MainMapLayout::Read(MainMapLayout::MapMenuMapArea, menu)!=area)
         { LogSessionGate(session.diagnosticContextRejections,10,"consumer context rejected",&session,"menu-widget-links");return false; }
         if(session.owningMenu.Get() && session.owningMenu.Get()!=menu)
         { LogSessionGate(session.diagnosticContextRejections,11,"consumer context rejected",&session,"owning-menu-mismatch");return false; }
@@ -497,10 +651,12 @@ namespace MainMapBuildingLayer
         if(!menu->IsVisible() || !menu->IsRendered() || !area->IsVisible() || !area->IsRendered())
         { LogSessionGate(session.diagnosticContextRejections,15,"consumer context rejected",&session,"menu-or-area-not-visible-rendered");return false; }
         auto* settings=SDK::UCrMapMenuDevSettings::GetDefaultObj();
-        auto* data=settings?settings->TerrainData.Get():nullptr;
+        SDK::UCrMapMenuTerrainData* data=settings?MainMapLayout::Read(MainMapLayout::TerrainData, settings).Get():nullptr;
         if(!data || !IsInstance(data) || !data->IsA(SDK::UCrMapMenuTerrainData::StaticClass()))
         { LogSessionGate(session.diagnosticContextRejections,16,"consumer context rejected",&session,"terrain-data-invalid");return false; }
-        const double x=data->MapTerrainTopLeftPivotPoint.X,y=data->MapTerrainTopLeftPivotPoint.Y;
+        const auto& terrainOrigin = MainMapLayout::Read(MainMapLayout::MapTerrainTopLeftPivotPoint, data);
+        const double x=MainMapLayout::Read(MainMapLayout::Vector3fX, &terrainOrigin);
+        const double y=MainMapLayout::Read(MainMapLayout::Vector3fY, &terrainOrigin);
         if(!std::isfinite(x) || !std::isfinite(y))
         { LogSessionGate(session.diagnosticContextRejections,17,"consumer context rejected",&session,"terrain-origin-non-finite");return false; }
         out={world,session.epoch,x,y};
@@ -513,11 +669,11 @@ namespace MainMapBuildingLayer
         if(!MainMapNative::CanOperate()||!g_session||g_session->closing)return false;
         auto* terrain=static_cast<SDK::UCrUW_MapMenuTerrain*>(g_session->terrain.Get());
         if(!terrain||!IsInstance(terrain)||!terrain->IsA(SDK::UCrUW_MapMenuTerrain::StaticClass()))return false;
-        auto* treeObject=terrain->WidgetTree;
-        auto* canvasObject=terrain->CanvasPanelTerrain;
+        auto* treeObject=MainMapLayout::Read(MainMapLayout::UserWidgetTree, terrain);
+        auto* canvasObject=MainMapLayout::Read(MainMapLayout::CanvasPanelTerrain, terrain);
         if(!treeObject||!canvasObject||!IsInstance(treeObject)||!IsInstance(canvasObject)||
             !treeObject->IsA(SDK::UWidgetTree::StaticClass())||!canvasObject->IsA(SDK::UCanvasPanel::StaticClass())||
-            treeObject->Outer!=terrain||canvasObject->Outer!=treeObject)return false;
+            MainMapLayout::Read(MainMapLayout::OuterPrivate, treeObject)!=terrain||MainMapLayout::Read(MainMapLayout::OuterPrivate, canvasObject)!=treeObject)return false;
         canvas=static_cast<SDK::UCanvasPanel*>(canvasObject);
         tree=static_cast<SDK::UWidgetTree*>(treeObject);
         return true;
@@ -552,12 +708,12 @@ namespace MainMapBuildingLayer
         SDK::FVector2D rootMin{},rootMax{},unused{};
         SDK::USlateBlueprintLibrary::LocalToViewport(world,root,{0,0},&rootMin,&unused);
         SDK::USlateBlueprintLibrary::LocalToViewport(world,root,rootSize,&rootMax,&unused);
-        if(!std::isfinite(rootSize.X)||!std::isfinite(rootSize.Y)||rootSize.X<=0||rootSize.Y<=0||
-            !std::isfinite(outputSize.X)||!std::isfinite(outputSize.Y)||outputSize.X<=0||outputSize.Y<=0||
-            !std::isfinite(rootMin.X)||!std::isfinite(rootMin.Y)||!std::isfinite(rootMax.X)||!std::isfinite(rootMax.Y)||
-            std::abs(rootMin.X)>kGeometryEpsilon||std::abs(rootMin.Y)>kGeometryEpsilon||
-            std::abs(rootMax.X-outputSize.X)>kGeometryEpsilon*outputSize.X||
-            std::abs(rootMax.Y-outputSize.Y)>kGeometryEpsilon*outputSize.Y)return false;
+        if(!std::isfinite(MainMapLayout::X(rootSize))||!std::isfinite(MainMapLayout::Y(rootSize))||MainMapLayout::X(rootSize)<=0||MainMapLayout::Y(rootSize)<=0||
+            !std::isfinite(MainMapLayout::X(outputSize))||!std::isfinite(MainMapLayout::Y(outputSize))||MainMapLayout::X(outputSize)<=0||MainMapLayout::Y(outputSize)<=0||
+            !std::isfinite(MainMapLayout::X(rootMin))||!std::isfinite(MainMapLayout::Y(rootMin))||!std::isfinite(MainMapLayout::X(rootMax))||!std::isfinite(MainMapLayout::Y(rootMax))||
+            std::abs(MainMapLayout::X(rootMin))>kGeometryEpsilon||std::abs(MainMapLayout::Y(rootMin))>kGeometryEpsilon||
+            std::abs(MainMapLayout::X(rootMax)-MainMapLayout::X(outputSize))>kGeometryEpsilon*MainMapLayout::X(outputSize)||
+            std::abs(MainMapLayout::Y(rootMax)-MainMapLayout::Y(outputSize))>kGeometryEpsilon*MainMapLayout::Y(outputSize))return false;
         // PixelPosition is viewport output pixels; ViewportPosition is widget
         // space. Do not multiply by a second viewport/DPI scale.
         SDK::FVector2D pixels[4]{},viewport{};
@@ -565,16 +721,16 @@ namespace MainMapBuildingLayer
         for(int i=0;i<4;++i)
         {
             SDK::USlateBlueprintLibrary::LocalToViewport(world,geometry,local[i],&pixels[i],&viewport);
-            if(!std::isfinite(pixels[i].X)||!std::isfinite(pixels[i].Y))return false;
+            if(!std::isfinite(MainMapLayout::X(pixels[i]))||!std::isfinite(MainMapLayout::Y(pixels[i])))return false;
         }
-        const double xx=pixels[1].X-pixels[0].X,xy=pixels[1].Y-pixels[0].Y;
-        const double yx=pixels[2].X-pixels[0].X,yy=pixels[2].Y-pixels[0].Y;
+        const double xx=MainMapLayout::X(pixels[1])-MainMapLayout::X(pixels[0]),xy=MainMapLayout::Y(pixels[1])-MainMapLayout::Y(pixels[0]);
+        const double yx=MainMapLayout::X(pixels[2])-MainMapLayout::X(pixels[0]),yy=MainMapLayout::Y(pixels[2])-MainMapLayout::Y(pixels[0]);
         const double x=std::hypot(xx,xy),y=std::hypot(yx,yy);
         if(!std::isfinite(x)||!std::isfinite(y)||x<=0||y<=0 ||
             std::abs(x-y)>kGeometryEpsilon*(std::max)(x,y) ||
             std::abs(xx*yx+xy*yy)>kGeometryEpsilon*x*y ||
-            std::abs(pixels[3].X-pixels[0].X-xx-yx)>kGeometryEpsilon ||
-            std::abs(pixels[3].Y-pixels[0].Y-xy-yy)>kGeometryEpsilon)return false;
+            std::abs(MainMapLayout::X(pixels[3])-MainMapLayout::X(pixels[0])-xx-yx)>kGeometryEpsilon ||
+            std::abs(MainMapLayout::Y(pixels[3])-MainMapLayout::Y(pixels[0])-xy-yy)>kGeometryEpsilon)return false;
         out=(std::max)(x,y);
         return true;
     }
@@ -610,14 +766,14 @@ namespace MainMapBuildingLayer
             return;
         }
         auto* terrain=static_cast<SDK::UCrUW_MapMenuTerrain*>(object);
-        auto* tree=terrain->WidgetTree;
-        auto* canvas=terrain->CanvasPanelTerrain;
+        auto* tree=MainMapLayout::Read(MainMapLayout::UserWidgetTree, terrain);
+        auto* canvas=MainMapLayout::Read(MainMapLayout::CanvasPanelTerrain, terrain);
         auto* player=terrain->GetOwningPlayer();
         auto* level=player?player->GetLevel():nullptr;
         auto* world=level?level->OwningWorld:nullptr;
         if (!tree || !canvas || !world || !IsInstance(tree) || !IsInstance(canvas) || !IsInstance(world) ||
             !tree->IsA(SDK::UWidgetTree::StaticClass()) || !canvas->IsA(SDK::UCanvasPanel::StaticClass()) ||
-            tree->Outer!=terrain || canvas->Outer!=tree)
+            MainMapLayout::Read(MainMapLayout::OuterPrivate, tree)!=terrain || MainMapLayout::Read(MainMapLayout::OuterPrivate, canvas)!=tree)
         {
             LOG_ERROR("MainMap A2.3B: terrain=%p tree/canvas/owning-player world validation FAILED",terrain);
             return;
@@ -689,7 +845,7 @@ namespace MainMapBuildingLayer
         { LogSessionGate(session.diagnosticTickBlocks,8,"terrain Tick blocked",&session,"world-replaced");Close("world replacement");return; }
         auto* terrain=static_cast<SDK::UCrUW_MapMenuTerrain*>(session.terrain.Get());
         auto* canvas=static_cast<SDK::UCanvasPanel*>(session.canvas.Get());
-        if (!IsInstance(terrain) || !IsInstance(canvas) || terrain->CanvasPanelTerrain!=canvas)
+        if (!IsInstance(terrain) || !IsInstance(canvas) || MainMapLayout::Read(MainMapLayout::CanvasPanelTerrain, terrain)!=canvas)
         {
             LogSessionGate(session.diagnosticTickBlocks,9,"terrain Tick blocked",&session,"session-terrain-or-canvas-invalid");
             Close("session terrain/canvas changed");
@@ -786,6 +942,8 @@ namespace MainMapBuildingLayer
             BUILDING_MAP_ABI_SCHEDULING_PREFERENCE_INTERACTIVE);
 #if defined(_DEBUG)
         MainMapBuildingMap::BuildingMapTimingDiagnostics::Record("building-map.remote-update", providerStarted);
+        session.ObserveBuildingReadiness(g_buildingMapRemote,
+            viewportUpdate == MainMapBuildingMap::BuildingMapRemote::ViewportUpdateResult::Opened);
 #endif
         if (viewportUpdate==MainMapBuildingMap::BuildingMapRemote::ViewportUpdateResult::Opened ||
             viewportUpdate==MainMapBuildingMap::BuildingMapRemote::ViewportUpdateResult::Updated)
@@ -876,8 +1034,38 @@ namespace MainMapBuildingLayer
         session.layout->Update(menu, expanded, allottedSize);
     }
 
+    /** Samples state immediately before the original menu tick, after MainMap's existing callback. */
+    void MapMenuNativeTickBeforeOriginal(SDK::UObject* object)
+    {
+#if defined(_DEBUG)
+        if (MainMapNative::IsGameThread() && g_session && !g_session->closing)
+            g_session->ReportMenuLifecycle(object, "before-native-tick", false);
+        MainMapBuildingMap::BuildingMapPresentation::ReportNativeFogStateShared(
+            "before-native-menu-tick");
+#else
+        (void)object;
+#endif
+    }
+
+    /** Samples native menu state after the original tick without changing presentation. */
+    void MapMenuNativeTickAfter(SDK::UObject* object)
+    {
+#if defined(_DEBUG)
+        if (MainMapNative::IsGameThread() && g_session && !g_session->closing)
+            g_session->ReportMenuLifecycle(object, "after-native-tick", false);
+        MainMapBuildingMap::BuildingMapPresentation::ReportNativeFogStateShared(
+            "after-native-menu-tick");
+#else
+        (void)object;
+#endif
+    }
+
     void MapMenuNativeOnDeactivated(SDK::UObject* object)
     {
+#if defined(_DEBUG)
+        if (MainMapNative::IsGameThread() && g_session && !g_session->closing)
+            g_session->ReportMenuLifecycle(object, "before-native-deactivation", true);
+#endif
         SDK::UCrUW_MapMenu* menu = nullptr;
         if (!MatchMenuToSession(object, menu, false))
             return;
@@ -905,6 +1093,27 @@ namespace MainMapBuildingLayer
         session.ResetProviderViewportState();
         if (session.layout && !session.layout->RestoreAndRelease())
             LOG_WARN("MainMap: map-menu deactivation deferred; native layout owners retained");
+    }
+
+    /** Records state after the original native deactivation has successfully returned. */
+    void MapMenuNativeOnDeactivatedAfter(SDK::UObject* object)
+    {
+#if defined(_DEBUG)
+        if (MainMapNative::IsGameThread())
+        {
+            LOG_INFO("MainMap lifecycle: native menu deactivation returned epoch=%llu menu=%p",
+                static_cast<unsigned long long>(g_session ? g_session->epoch : 0), object);
+        }
+        if (MainMapNative::IsGameThread() && g_session && !g_session->closing)
+            g_session->ReportMenuLifecycle(object, "deactivation-return", true);
+        if (MainMapNative::IsGameThread() && g_session &&
+            g_session->owningMenu.Get() == object)
+            g_session->MarkNativeMenuDeactivated();
+        MainMapBuildingMap::BuildingMapPresentation::ReportNativeFogStateShared(
+            "after-native-deactivation");
+#else
+        (void)object;
+#endif
     }
 
     void WorldBeginPlay(SDK::UWorld* world)

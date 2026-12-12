@@ -28,8 +28,14 @@ namespace MainMapBuildingLayer
     // Runs before the matched map-menu native tick using its current allotted geometry.
     void MapMenuNativeTick(SDK::UObject* menu, const SDK::FGeometry& geometry,
         float deltaTime);
+    // Samples native state after MainMap's existing callback and before the original tick.
+    void MapMenuNativeTickBeforeOriginal(SDK::UObject* menu);
+    // Observes the same menu after its original native tick has returned.
+    void MapMenuNativeTickAfter(SDK::UObject* menu);
     // Withdraws menu-owned presentation before CommonUI's native deactivation runs.
     void MapMenuNativeOnDeactivated(SDK::UObject* menu);
+    // Records successful return from the original native deactivation method.
+    void MapMenuNativeOnDeactivatedAfter(SDK::UObject* menu);
     // ChimeraMain callback identity; does not dereference or retain the world.
     void WorldBeginPlay(SDK::UWorld* world);
     bool BeforeWorldEnd(SDK::UWorld* world);

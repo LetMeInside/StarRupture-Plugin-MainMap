@@ -48,6 +48,10 @@ namespace MainMapBuildingMap
         /** Maintains native fog preference without running the building overlay pipeline. */
         static bool UpdateNativeFogShared(const MainMapBuildingLayer::ConsumerContext& context,
             SDK::UCanvasPanel* canvas, SDK::UWidgetTree* tree);
+#if defined(_DEBUG)
+        /** Samples associated fog-image identities and visibility after a native lifecycle call. */
+        static void ReportNativeFogStateShared(const char* phase) noexcept;
+#endif
         /** Detaches all owned overlap images and releases retained objects in dependency order. */
         static bool RetireShared(bool widgetDestructionStarted = false) noexcept;
 
@@ -99,6 +103,10 @@ namespace MainMapBuildingMap
         bool ReleaseNativeSegmentAssociations() noexcept;
         /** Applies the configured native-map fog preference only when it or the segment set changes. */
         bool ApplyNativeFogPreference(bool hideFog) noexcept;
+#if defined(_DEBUG)
+        /** Emits fog-image state only when its identities or visibility counts change. */
+        void ReportNativeFogState(const char* phase, int applyResult) noexcept;
+#endif
         /** Restores captured native fog visibility before segment leases are released. */
         bool RestoreNativeFogPresentation() noexcept;
         /** Rejects destroyed native widgets before any typed UI access. */
@@ -147,6 +155,11 @@ namespace MainMapBuildingMap
         void ReportGridConsumerCounts() noexcept;
         /** Emits changed-state counts for currently visible overlap consumers. */
         void ReportActiveOverlapCount() noexcept;
+#if defined(_DEBUG)
+        /** Records clipped bounds and all six assignment/consumer states on a count change. */
+        void ReportOverlapDiagnosticDetails(std::size_t geometricCount,
+            std::size_t visibleAttachedCount) noexcept;
+#endif
         /** Emits the current attached consumer count for one physical target slot. */
         void ReportTargetConsumerCount(std::size_t slotIndex) noexcept;
         /** Binds a reused image to one segment canvas with checked stretch anchors and crop UVs. */
@@ -209,6 +222,13 @@ namespace MainMapBuildingMap
         /** Commits CPU publication identity after verified target binding, geometry, and visibility. */
         void StoreGridPublication(std::size_t slotIndex,
             const BuildingMapTarget::CompositeTargetInfo& targetInfo) noexcept;
+#if defined(_DEBUG)
+        /** Records the current game-thread binding and optionally samples its overlap widgets. */
+        void ReportGridWidgetState(std::size_t slotIndex, const char* event, bool sampleOverlaps) noexcept;
+        /** Samples one bound widget and its native segment siblings for the current publication. */
+        void ReportOverlapWidgetState(const GridPresentationSlot& publication,
+            const OverlapImage& overlap, const char* event) const noexcept;
+#endif
         /** Releases unbound current, candidate, and retired target leases while preserving failures. */
         bool ReleaseGridSlotTargets(std::size_t slotIndex) noexcept;
         /** Retries an old target lease after its slot MID has stopped referencing that target. */
@@ -336,6 +356,7 @@ namespace MainMapBuildingMap
             std::uint64_t LastFailureAssignmentGeneration = 0;
             std::uint8_t LastFailureKind = 0;
             bool HasLastFailure = false;
+            bool _widgetSamplePending = false;
 #endif
         };
         /** Retains one native segment identity, geometry, and reversible fog visibility state. */
@@ -402,6 +423,15 @@ namespace MainMapBuildingMap
         std::uintptr_t lastGridTreeIdentity_ = 0;
 #if defined(_DEBUG)
         bool firstGridCompositeLogged_ = false;
+        std::uint64_t _lastFogIdentityHash = 0;
+        std::size_t _lastFogVisibleCount = 0;
+        std::size_t _lastFogHiddenCount = 0;
+        bool _hasFogDiagnosticSample = false;
+        bool _hasFogApplyResult = false;
+        int _lastFogApplyResult = -1;
+        bool _diagnosticSourceSnapshotCurrent = false;
+        bool _nativeAssociationReuseLogged = false;
+        bool _consumerDetailPending = false;
 #endif
         SectionTargetInfo presentedInfo_{};
         uint64_t epoch_ = 0;

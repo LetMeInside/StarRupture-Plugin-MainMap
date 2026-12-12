@@ -66,10 +66,13 @@ All three features can be configured independently to suit your preferences.
 
 ## Requirements
 
-- [AlienX Mod Loader](https://www.nexusmods.com/starrupture/mods/89)
-- [MiniMap](https://www.nexusmods.com/starrupture/mods/150)
+- StarRupture for Windows PC, version 0.4.1.
+- [AlienX Mod Loader](https://www.nexusmods.com/starrupture/mods/89) 1.25.0 or newer (plugin interface 78 or newer) for the complete MainMap and MiniMap installation.
+- [MiniMap](https://www.nexusmods.com/starrupture/mods/150) 1.3.4 or newer for building imagery.
 
-Download the latest compatible releases of MainMap, MiniMap, and AlienX Mod Loader.
+MainMap requires ModLoader interface 73 (ModLoader 1.23.0 or newer). MiniMap requires interface 78 (ModLoader 1.25.0 or newer), so the complete installation requires ModLoader 1.25.0 or newer. MiniMap is installed separately and is not included in the MainMap package.
+
+Download compatible releases of MainMap, MiniMap, and AlienX Mod Loader.
 
 ## Installation
 
@@ -100,7 +103,11 @@ Together, they provide a more informative mapping experience for StarRupture, wh
 
 ## Source Code and License
 
-The source code of MainMap is available in the [MainMap GitHub repository](https://github.com/LetMeInside/StarRupture-Plugin-MainMap) under the MainMap Source Available License. See [LICENSE](LICENSE) for details.
+The source code of MainMap is available in the [MainMap GitHub repository](https://github.com/LetMeInside/StarRupture-Plugin-MainMap) under the MainMap Source Available License. See [LICENSE](LICENSE) for details. Copyright (c) 2026 Kian369 (LetMeInside on GitHub). All rights reserved.
+
+## Contributions
+
+Contributions are welcome subject to review. External copyrightable contributions require agreement to the [Contributor Assignment and License Agreement](CLA.md) and an appropriately executed written copyright assignment before merge. See [CONTRIBUTING.md](CONTRIBUTING.md) for the limited contribution permission, execution requirements and submission process.
 
 ## Contributions
 

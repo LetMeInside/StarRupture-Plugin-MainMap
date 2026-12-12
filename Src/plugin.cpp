@@ -1,10 +1,13 @@
 ﻿#include "plugin.h"
 #include "plugin_helpers.h"
+#include "SDK.hpp"
+#include "plugin_map.h"
 #include "Config/Config.h"
 #include "resource.h"
 #ifdef MODLOADER_CLIENT_BUILD
 #include "Native/Fingerprints.h"
 #include "Native/NativeApi.h"
+#include "Native/RuntimeLayout.h"
 #include "Map/RenderingProof.h"
 #endif
 
@@ -15,6 +18,7 @@ IPluginSelf* GetSelf() { return g_self; }
 namespace
 {
     MainMapFingerprints::ResolvedAddresses g_nativeAddresses{};
+    bool g_requiredBindingsReady = false;
     bool g_shutdownCallbackRegistered = false;
     bool g_engineShutdownSeen = false;
 
@@ -50,7 +54,7 @@ static PluginInfo s_pluginInfo = {
     MAINMAP_VERSION_STRING,
     "Kian369",
     "Adds MiniMap building imagery to the in-game world map.",
-    PLUGIN_INTERFACE_VERSION,
+    PLUGIN_DECLARED_INTERFACE,
     MAINMAP_EXPORTS_TARGET,
     PLUGIN_GAME_BUILT_CL,
     PluginLoadSetting(PluginReload::RESTART) | PluginUnloadSetting(PluginReload::RESTART)
@@ -60,12 +64,21 @@ extern "C" __declspec(dllexport)
 void OnPluginLoadHooks(IPluginSelf* self, IPluginHookScanner* scanner)
 {
 #ifdef MODLOADER_CLIENT_BUILD
+    g_requiredBindingsReady = false;
     g_nativeAddresses = {};
-    if (!MainMapFingerprints::Resolve(self, scanner, g_nativeAddresses))
+    MainMapFingerprints::ResolvedAddresses resolvedAddresses{};
+    if (!MainMapFingerprints::Resolve(self, scanner, resolvedAddresses))
     {
-            LOG_ERROR("MainMap: mandatory native lifecycle fingerprint resolution failed");
+        LOG_ERROR("MainMap: mandatory native lifecycle fingerprint resolution failed");
         return;
     }
+    if (!MainMapRuntimeLayout::RuntimeLayout::ResolveRequired(self, scanner))
+    {
+        LOG_ERROR("MainMap: mandatory runtime field or structure layout resolution failed");
+        return;
+    }
+    g_nativeAddresses = resolvedAddresses;
+    g_requiredBindingsReady = true;
 #else
     (void)self;
     (void)scanner;
@@ -83,6 +96,17 @@ extern "C"
     __declspec(dllexport)
     bool PluginInit(IPluginSelf* self)
     {
+        if (!PluginSdkRuntime::Init(self ? self->hooks : nullptr))
+            return false;
+
+#ifdef MODLOADER_CLIENT_BUILD
+        if (!g_requiredBindingsReady)
+        {
+            LOG_ERROR("MainMap: required native and runtime layout resolution did not complete");
+            return false;
+        }
+#endif
+
         g_self = self;
         if (g_self == nullptr || g_self->hooks == nullptr)
         {

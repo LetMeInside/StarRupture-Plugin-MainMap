@@ -33,11 +33,16 @@ namespace MainMapNative
     using TerrainDestructCallback = void (*)(SDK::UObject* terrain, bool admitted);
     using MapMenuTickCallback = void (*)(SDK::UObject* menu,
         const SDK::FGeometry& geometry, float deltaTime);
+    using MapMenuTickDiagnosticCallback = void (*)(SDK::UObject* menu);
     using MapMenuDeactivatedCallback = void (*)(SDK::UObject* menu);
+    using MapMenuDeactivatedDiagnosticCallback = void (*)(SDK::UObject* menu);
     // Installs all required terrain/menu hooks and rolls back the full set on any failure.
     bool InstallLifecycleHooks(IPluginSelf* self, TerrainCallback afterConstruct,
         TerrainDestructCallback beforeDestruct, MapMenuTickCallback beforeMenuTick,
-        MapMenuDeactivatedCallback beforeMenuDeactivated);
+        MapMenuDeactivatedCallback beforeMenuDeactivated,
+        MapMenuTickDiagnosticCallback beforeOriginalMenuTick,
+        MapMenuTickDiagnosticCallback afterMenuTick,
+        MapMenuDeactivatedDiagnosticCallback afterMenuDeactivated);
     // Removes the menu hooks before terrain hooks and clears every typed original pointer.
     void RemoveLifecycleHooks() noexcept;
     size_t OutstandingLeaseCount() noexcept;

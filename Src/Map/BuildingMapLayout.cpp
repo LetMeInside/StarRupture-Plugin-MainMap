@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include "Native/RuntimeLayout.h"
 
 namespace MainMapBuildingLayout
 {
@@ -36,13 +37,25 @@ namespace MainMapBuildingLayout
         const auto forbidden = SDK::EObjectFlags::ClassDefaultObject | SDK::EObjectFlags::ArchetypeObject |
             SDK::EObjectFlags::InheritableComponentTemplate | SDK::EObjectFlags::BeginDestroyed |
             SDK::EObjectFlags::FinishDestroyed;
-        for (int depth = 0; object && depth < 32; ++depth, object = object->Outer)
+        for (int depth = 0; object && depth < 32; ++depth, object = MainMapLayout::Read(MainMapLayout::OuterPrivate, object))
         {
-            if ((static_cast<unsigned>(object->Flags) & static_cast<unsigned>(forbidden)) != 0)
+            if ((static_cast<unsigned>(MainMapLayout::Read(MainMapLayout::ObjectFlags, object)) & static_cast<unsigned>(forbidden)) != 0)
                 return false;
         }
 
         return object == nullptr;
+    }
+
+    /** Detects irreversible destruction without invoking methods on the slot. */
+    bool BuildingMapLayout::IsBeingDestroyed(SDK::UObject* object)
+    {
+        const auto destroyed = SDK::EObjectFlags::BeginDestroyed | SDK::EObjectFlags::FinishDestroyed;
+        for (int depth = 0; object && depth < 32; ++depth, object = MainMapLayout::Read(MainMapLayout::OuterPrivate, object))
+        {
+            if ((static_cast<unsigned>(MainMapLayout::Read(MainMapLayout::ObjectFlags, object)) & static_cast<unsigned>(destroyed)) != 0)
+                return true;
+        }
+        return false;
     }
 
     /** Names a missing object, terminating outer, or invalid outer chain for failure logs. */
@@ -54,9 +67,9 @@ namespace MainMapBuildingLayout
         const auto forbidden = SDK::EObjectFlags::ClassDefaultObject | SDK::EObjectFlags::ArchetypeObject |
             SDK::EObjectFlags::InheritableComponentTemplate | SDK::EObjectFlags::BeginDestroyed |
             SDK::EObjectFlags::FinishDestroyed;
-        for (int depth = 0; object && depth < 32; ++depth, object = object->Outer)
+        for (int depth = 0; object && depth < 32; ++depth, object = MainMapLayout::Read(MainMapLayout::OuterPrivate, object))
         {
-            if ((static_cast<unsigned>(object->Flags) & static_cast<unsigned>(forbidden)) != 0)
+            if ((static_cast<unsigned>(MainMapLayout::Read(MainMapLayout::ObjectFlags, object)) & static_cast<unsigned>(forbidden)) != 0)
                 return "terminating-or-non-instance";
         }
 
@@ -66,9 +79,9 @@ namespace MainMapBuildingLayout
     /** Compares finite points using a small tolerance for Slate float readback. */
     bool BuildingMapLayout::SamePoint(const SDK::FVector2D& left, const SDK::FVector2D& right)
     {
-        return std::isfinite(left.X) && std::isfinite(left.Y) &&
-            std::abs(left.X - right.X) <= kTolerance &&
-            std::abs(left.Y - right.Y) <= kTolerance;
+        return std::isfinite(MainMapLayout::X(left)) && std::isfinite(MainMapLayout::Y(left)) &&
+            std::abs(MainMapLayout::X(left) - MainMapLayout::X(right)) <= kTolerance &&
+            std::abs(MainMapLayout::Y(left) - MainMapLayout::Y(right)) <= kTolerance;
     }
 
     /** Checks a direct panel child and its exact canvas slot before caching it. */
@@ -89,8 +102,8 @@ namespace MainMapBuildingLayout
             if (!IsLiveObject(candidate) || candidate->GetParent() != parent)
                 return false;
 
-            auto* slot = candidate->Slot;
-            if (!IsLiveObject(slot) || slot->Content != candidate || slot->Parent != parent)
+            auto* slot = MainMapLayout::Read(MainMapLayout::WidgetSlot, candidate);
+            if (!IsLiveObject(slot) || MainMapLayout::Read(MainMapLayout::PanelSlotContent, slot) != candidate || MainMapLayout::Read(MainMapLayout::PanelSlotParent, slot) != parent)
                 return false;
 
             if (candidate->GetName() != name)
@@ -113,12 +126,12 @@ namespace MainMapBuildingLayout
         if (!IsLiveObject(widget) || !IsLiveObject(parent) || widget->GetParent() != parent)
             return false;
 
-        auto* candidate = widget->Slot;
+        auto* candidate = MainMapLayout::Read(MainMapLayout::WidgetSlot, widget);
         if (!IsLiveObject(candidate) || !candidate->IsA(SDK::UCanvasPanelSlot::StaticClass()))
             return false;
 
         auto* canvasSlot = static_cast<SDK::UCanvasPanelSlot*>(candidate);
-        if (canvasSlot->Parent != parent || canvasSlot->Content != widget)
+        if (MainMapLayout::Read(MainMapLayout::PanelSlotParent, canvasSlot) != parent || MainMapLayout::Read(MainMapLayout::PanelSlotContent, canvasSlot) != widget)
             return false;
 
         slot = canvasSlot;
@@ -131,13 +144,13 @@ namespace MainMapBuildingLayout
         if (!IsLiveObject(menu) || !menu->IsA(SDK::UCrUW_MapMenu::StaticClass()))
             return false;
 
-        widgets.tree = menu->WidgetTree;
-        if (!IsLiveObject(widgets.tree) || widgets.tree->Outer != menu)
+        widgets.tree = MainMapLayout::Read(MainMapLayout::UserWidgetTree, menu);
+        if (!IsLiveObject(widgets.tree) || MainMapLayout::Read(MainMapLayout::OuterPrivate, widgets.tree) != menu)
             return false;
 
-        auto* rootWidget = widgets.tree->RootWidget;
+        auto* rootWidget = MainMapLayout::Read(MainMapLayout::WidgetTreeRootWidget, widgets.tree);
         if (!IsLiveObject(rootWidget) || !rootWidget->IsA(SDK::UOverlay::StaticClass()) ||
-            rootWidget->Outer != widgets.tree || rootWidget->GetParent())
+            MainMapLayout::Read(MainMapLayout::OuterPrivate, rootWidget) != widgets.tree || rootWidget->GetParent())
             return false;
 
         widgets.root = static_cast<SDK::UOverlay*>(rootWidget);
@@ -146,13 +159,13 @@ namespace MainMapBuildingLayout
             return false;
 
         widgets.canvas = static_cast<SDK::UCanvasPanel*>(canvasWidget);
-        auto* rootSlot = widgets.canvas->Slot;
-        if (widgets.canvas->Outer != widgets.tree || !IsLiveObject(rootSlot) ||
+        auto* rootSlot = MainMapLayout::Read(MainMapLayout::WidgetSlot, widgets.canvas);
+        if (MainMapLayout::Read(MainMapLayout::OuterPrivate, widgets.canvas) != widgets.tree || !IsLiveObject(rootSlot) ||
             !rootSlot->IsA(SDK::UOverlaySlot::StaticClass()))
             return false;
         widgets.canvasRootSlot = static_cast<SDK::UOverlaySlot*>(rootSlot);
-        if (widgets.canvasRootSlot->Parent != widgets.root ||
-            widgets.canvasRootSlot->Content != widgets.canvas)
+        if (MainMapLayout::Read(MainMapLayout::PanelSlotParent, widgets.canvasRootSlot) != widgets.root ||
+            MainMapLayout::Read(MainMapLayout::PanelSlotContent, widgets.canvasRootSlot) != widgets.canvas)
             return false;
 
         SDK::UWidget* legendWidget = nullptr;
@@ -167,8 +180,8 @@ namespace MainMapBuildingLayout
             !FindChild(widgets.canvas, "CP_Buttons", SDK::UCanvasPanel::StaticClass(), buttonsWidget))
             return false;
 
-        if (legendWidget != menu->MapMenuLegend || zoomWidget != menu->MapMenuZoomSlider ||
-            mapWidget != menu->MapMenuMapArea)
+        if (legendWidget != MainMapLayout::Read(MainMapLayout::MapMenuLegend, menu) || zoomWidget != MainMapLayout::Read(MainMapLayout::MapMenuZoomSlider, menu) ||
+            mapWidget != MainMapLayout::Read(MainMapLayout::MapMenuMapArea, menu))
             return false;
 
         return ValidateCanvasSlot(static_cast<SDK::UWidget*>(legendWidget), widgets.canvas, widgets.legendSlot) &&
@@ -184,16 +197,16 @@ namespace MainMapBuildingLayout
         if (!menu_.Acquire(menu) || !canvasRootSlot_.Acquire(widgets.canvasRootSlot))
             return false;
 
-        originalHorizontal_ = widgets.canvasRootSlot->HorizontalAlignment;
-        originalVertical_ = widgets.canvasRootSlot->VerticalAlignment;
+        originalHorizontal_ = MainMapLayout::Read(MainMapLayout::OverlaySlotHorizontalAlignment, widgets.canvasRootSlot);
+        originalVertical_ = MainMapLayout::Read(MainMapLayout::OverlaySlotVerticalAlignment, widgets.canvasRootSlot);
         if (originalHorizontal_ != SDK::EHorizontalAlignment::HAlign_Center ||
             originalVertical_ != SDK::EVerticalAlignment::VAlign_Center)
             return false;
 
         SlotState* states[] = {&legend_, &zoom_, &frame_, &map_, &buttons_};
         SDK::UWidget* widgetList[] = {
-            menu->MapMenuLegend, menu->MapMenuZoomSlider, widgets.frameSlot->Content,
-            menu->MapMenuMapArea, widgets.buttonsSlot->Content};
+            MainMapLayout::Read(MainMapLayout::MapMenuLegend, menu), MainMapLayout::Read(MainMapLayout::MapMenuZoomSlider, menu), MainMapLayout::Read(MainMapLayout::PanelSlotContent, widgets.frameSlot),
+            MainMapLayout::Read(MainMapLayout::MapMenuMapArea, menu), MainMapLayout::Read(MainMapLayout::PanelSlotContent, widgets.buttonsSlot)};
         SDK::UCanvasPanelSlot* slotList[] = {
             widgets.legendSlot, widgets.zoomSlot, widgets.frameSlot, widgets.mapSlot, widgets.buttonsSlot};
         const SDK::FVector2D expectedAlignments[] = {
@@ -205,12 +218,12 @@ namespace MainMapBuildingLayout
             const auto alignment = slotList[index]->GetAlignment();
             const auto size = slotList[index]->GetSize();
             const auto layout = slotList[index]->GetLayout();
-            if (!SamePoint(anchors.Minimum, {0.0f, 0.0f}) ||
-                !SamePoint(anchors.Maximum, {0.0f, 0.0f}) ||
+            if (!SamePoint(MainMapLayout::Read(MainMapLayout::AnchorsMinimum, &anchors), {0.0f, 0.0f}) ||
+                !SamePoint(MainMapLayout::Read(MainMapLayout::AnchorsMaximum, &anchors), {0.0f, 0.0f}) ||
                 !SamePoint(alignment, expectedAlignments[index]) || slotList[index]->GetAutoSize() ||
-                !std::isfinite(size.X) || !std::isfinite(size.Y) || size.X <= 0 || size.Y <= 0 ||
-                !std::isfinite(layout.Offsets.Left) || !std::isfinite(layout.Offsets.Top) ||
-                !std::isfinite(layout.Offsets.Right) || !std::isfinite(layout.Offsets.Bottom))
+                !std::isfinite(MainMapLayout::X(size)) || !std::isfinite(MainMapLayout::Y(size)) || MainMapLayout::X(size) <= 0 || MainMapLayout::Y(size) <= 0 ||
+                !std::isfinite(MainMapLayout::Read(MainMapLayout::MarginLeft, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))) || !std::isfinite(MainMapLayout::Read(MainMapLayout::MarginTop, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))) ||
+                !std::isfinite(MainMapLayout::Read(MainMapLayout::MarginRight, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))) || !std::isfinite(MainMapLayout::Read(MainMapLayout::MarginBottom, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))))
                 return false;
 
             states[index]->name = index == 0 ? "legend" : index == 1 ? "zoom" :
@@ -219,9 +232,9 @@ namespace MainMapBuildingLayout
                 return false;
 
             states[index]->widget = widgetList[index];
-            states[index]->original.position = {layout.Offsets.Left, layout.Offsets.Top};
-            states[index]->original.size = {layout.Offsets.Right, layout.Offsets.Bottom};
-            states[index]->original.alignment = layout.Alignment;
+            states[index]->original.position = {MainMapLayout::Read(MainMapLayout::MarginLeft, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout)), MainMapLayout::Read(MainMapLayout::MarginTop, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))};
+            states[index]->original.size = {MainMapLayout::Read(MainMapLayout::MarginRight, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout)), MainMapLayout::Read(MainMapLayout::MarginBottom, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))};
+            states[index]->original.alignment = MainMapLayout::Read(MainMapLayout::AnchorDataAlignment, &layout);
             states[index]->applied = states[index]->original;
         }
 
@@ -241,30 +254,30 @@ namespace MainMapBuildingLayout
         const auto legendOriginal = legend_.original.size;
         const auto zoomOriginal = zoom_.original.size;
         const auto buttonsOriginal = buttons_.original.size;
-        if (!std::isfinite(legendDesired.X) || !std::isfinite(legendDesired.Y) ||
-            !std::isfinite(zoomDesired.X) || !std::isfinite(zoomDesired.Y) ||
-            !std::isfinite(buttonsDesired.X) || !std::isfinite(buttonsDesired.Y))
+        if (!std::isfinite(MainMapLayout::X(legendDesired)) || !std::isfinite(MainMapLayout::Y(legendDesired)) ||
+            !std::isfinite(MainMapLayout::X(zoomDesired)) || !std::isfinite(MainMapLayout::Y(zoomDesired)) ||
+            !std::isfinite(MainMapLayout::X(buttonsDesired)) || !std::isfinite(MainMapLayout::Y(buttonsDesired)))
             return false;
 
-        legendSize = {static_cast<float>((std::max)({kLegendWidth, static_cast<double>(legendOriginal.X),
-                static_cast<double>(legendDesired.X)})),
-            static_cast<float>((std::max)({kLegendHeight, static_cast<double>(legendOriginal.Y),
-                static_cast<double>(legendDesired.Y)}))};
-        zoomSize = {static_cast<float>((std::max)(static_cast<double>(zoomOriginal.X),
-                static_cast<double>(zoomDesired.X))),
-            static_cast<float>((std::max)(static_cast<double>(zoomOriginal.Y),
-                static_cast<double>(zoomDesired.Y)))};
-        buttonsSize = {static_cast<float>((std::max)(static_cast<double>(buttonsOriginal.X),
-                static_cast<double>(buttonsDesired.X))),
-            static_cast<float>((std::max)(static_cast<double>(buttonsOriginal.Y),
-                static_cast<double>(buttonsDesired.Y)))};
-        return zoomSize.X > 0 && zoomSize.Y > 0 && buttonsSize.X > 0 && buttonsSize.Y > 0;
+        legendSize = {static_cast<float>((std::max)({kLegendWidth, static_cast<double>(MainMapLayout::X(legendOriginal)),
+                static_cast<double>(MainMapLayout::X(legendDesired))})),
+            static_cast<float>((std::max)({kLegendHeight, static_cast<double>(MainMapLayout::Y(legendOriginal)),
+                static_cast<double>(MainMapLayout::Y(legendDesired))}))};
+        zoomSize = {static_cast<float>((std::max)(static_cast<double>(MainMapLayout::X(zoomOriginal)),
+                static_cast<double>(MainMapLayout::X(zoomDesired)))),
+            static_cast<float>((std::max)(static_cast<double>(MainMapLayout::Y(zoomOriginal)),
+                static_cast<double>(MainMapLayout::Y(zoomDesired))))};
+        buttonsSize = {static_cast<float>((std::max)(static_cast<double>(MainMapLayout::X(buttonsOriginal)),
+                static_cast<double>(MainMapLayout::X(buttonsDesired)))),
+            static_cast<float>((std::max)(static_cast<double>(MainMapLayout::Y(buttonsOriginal)),
+                static_cast<double>(MainMapLayout::Y(buttonsDesired))))};
+        return MainMapLayout::X(zoomSize) > 0 && MainMapLayout::Y(zoomSize) > 0 && MainMapLayout::X(buttonsSize) > 0 && MainMapLayout::Y(buttonsSize) > 0;
     }
 
     /** Computes the proposed margins and frame-fit layout from live root geometry. */
     bool BuildingMapLayout::Calculate(const SDK::FVector2D& rootSize, Plan& plan) const
     {
-        if (!std::isfinite(rootSize.X) || !std::isfinite(rootSize.Y) || rootSize.X <= 0 || rootSize.Y <= 0)
+        if (!std::isfinite(MainMapLayout::X(rootSize)) || !std::isfinite(MainMapLayout::Y(rootSize)) || MainMapLayout::X(rootSize) <= 0 || MainMapLayout::Y(rootSize) <= 0)
             return false;
 
         SDK::FVector2D legendSize{};
@@ -274,15 +287,15 @@ namespace MainMapBuildingLayout
             return false;
 
         plan.available = rootSize;
-        const double frameLeft = kOuterMargin + legendSize.X + kPanelGap;
-        const double frameRight = rootSize.X - kOuterMargin - zoomSize.X - kPanelGap;
-        const double frameBottom = rootSize.Y - kOuterMargin - buttonsSize.Y - kPanelGap;
+        const double frameLeft = kOuterMargin + MainMapLayout::X(legendSize) + kPanelGap;
+        const double frameRight = MainMapLayout::X(rootSize) - kOuterMargin - MainMapLayout::X(zoomSize) - kPanelGap;
+        const double frameBottom = MainMapLayout::Y(rootSize) - kOuterMargin - MainMapLayout::Y(buttonsSize) - kPanelGap;
         const double availableWidth = frameRight - frameLeft;
         const double availableHeight = frameBottom - kOuterMargin;
         if (!std::isfinite(availableWidth) || !std::isfinite(availableHeight) ||
             availableWidth <= kFrameMapLeft + kFrameMapRight ||
             availableHeight <= kFrameMapTop + kFrameMapBottom ||
-            legendSize.Y + 2.0 * kOuterMargin > rootSize.Y)
+            MainMapLayout::Y(legendSize) + 2.0 * kOuterMargin > MainMapLayout::Y(rootSize))
             return false;
 
         const double scale = (std::min)(availableWidth / 1696.3378, availableHeight / 977.04803);
@@ -295,17 +308,17 @@ namespace MainMapBuildingLayout
         plan.framePosition = {static_cast<float>(frameLeft + (availableWidth - frameWidth) * 0.5),
             static_cast<float>(kOuterMargin)};
         plan.frameSize = {static_cast<float>(frameWidth), static_cast<float>(frameHeight)};
-        plan.mapPosition = {plan.framePosition.X + static_cast<float>(kFrameMapLeft),
-            plan.framePosition.Y + static_cast<float>(kFrameMapTop)};
-        plan.mapSize = {plan.frameSize.X - static_cast<float>(kFrameMapLeft + kFrameMapRight),
-            plan.frameSize.Y - static_cast<float>(kFrameMapTop + kFrameMapBottom)};
-        plan.zoomPosition = {plan.framePosition.X + plan.frameSize.X + static_cast<float>(kPanelGap),
-            plan.framePosition.Y + static_cast<float>(kFrameMapTop)};
+        plan.mapPosition = {MainMapLayout::X(plan.framePosition) + static_cast<float>(kFrameMapLeft),
+            MainMapLayout::Y(plan.framePosition) + static_cast<float>(kFrameMapTop)};
+        plan.mapSize = {MainMapLayout::X(plan.frameSize) - static_cast<float>(kFrameMapLeft + kFrameMapRight),
+            MainMapLayout::Y(plan.frameSize) - static_cast<float>(kFrameMapTop + kFrameMapBottom)};
+        plan.zoomPosition = {MainMapLayout::X(plan.framePosition) + MainMapLayout::X(plan.frameSize) + static_cast<float>(kPanelGap),
+            MainMapLayout::Y(plan.framePosition) + static_cast<float>(kFrameMapTop)};
         plan.buttonsSize = buttonsSize;
-        plan.buttonsPosition = {rootSize.X - static_cast<float>(kOuterMargin) - plan.buttonsSize.X,
-            rootSize.Y - static_cast<float>(kOuterMargin) - plan.buttonsSize.Y};
-        return std::isfinite(plan.mapSize.X) && std::isfinite(plan.mapSize.Y) &&
-            plan.mapSize.X > 0 && plan.mapSize.Y > 0;
+        plan.buttonsPosition = {MainMapLayout::X(rootSize) - static_cast<float>(kOuterMargin) - MainMapLayout::X(plan.buttonsSize),
+            MainMapLayout::Y(rootSize) - static_cast<float>(kOuterMargin) - MainMapLayout::Y(plan.buttonsSize)};
+        return std::isfinite(MainMapLayout::X(plan.mapSize)) && std::isfinite(MainMapLayout::Y(plan.mapSize)) &&
+            MainMapLayout::X(plan.mapSize) > 0 && MainMapLayout::Y(plan.mapSize) > 0;
     }
 
     /** Writes a requested position only when live slot values differ and verifies native readback. */
@@ -313,7 +326,7 @@ namespace MainMapBuildingLayout
         const SDK::FVector2D& value)
     {
         auto layout = slot->GetLayout();
-        const SDK::FVector2D current{layout.Offsets.Left, layout.Offsets.Top};
+        const SDK::FVector2D current{MainMapLayout::Read(MainMapLayout::MarginLeft, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout)), MainMapLayout::Read(MainMapLayout::MarginTop, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))};
         state.applied.position = value;
         state.positionOwned = true;
         if (!SamePoint(current, value))
@@ -321,7 +334,7 @@ namespace MainMapBuildingLayout
             slot->SetPosition(value);
             layout = slot->GetLayout();
         }
-        return SamePoint({layout.Offsets.Left, layout.Offsets.Top}, value);
+        return SamePoint({MainMapLayout::Read(MainMapLayout::MarginLeft, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout)), MainMapLayout::Read(MainMapLayout::MarginTop, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))}, value);
     }
 
     /** Writes a requested size only when live slot values differ and verifies native readback. */
@@ -329,7 +342,7 @@ namespace MainMapBuildingLayout
         const SDK::FVector2D& value)
     {
         auto layout = slot->GetLayout();
-        const SDK::FVector2D current{layout.Offsets.Right, layout.Offsets.Bottom};
+        const SDK::FVector2D current{MainMapLayout::Read(MainMapLayout::MarginRight, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout)), MainMapLayout::Read(MainMapLayout::MarginBottom, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))};
         state.applied.size = value;
         state.sizeOwned = true;
         if (!SamePoint(current, value))
@@ -337,7 +350,7 @@ namespace MainMapBuildingLayout
             slot->SetSize(value);
             layout = slot->GetLayout();
         }
-        return SamePoint({layout.Offsets.Right, layout.Offsets.Bottom}, value);
+        return SamePoint({MainMapLayout::Read(MainMapLayout::MarginRight, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout)), MainMapLayout::Read(MainMapLayout::MarginBottom, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))}, value);
     }
 
     /** Sets a slot alignment and verifies the native readback. */
@@ -362,11 +375,11 @@ namespace MainMapBuildingLayout
     /** Applies the root fill and the five planned point-slot changes in a fixed order. */
     bool BuildingMapLayout::Apply(const Widgets& widgets, const Plan& plan)
     {
-        if (widgets.canvasRootSlot->HorizontalAlignment != originalHorizontal_ &&
-            widgets.canvasRootSlot->HorizontalAlignment != SDK::EHorizontalAlignment::HAlign_Fill)
+        if (MainMapLayout::Read(MainMapLayout::OverlaySlotHorizontalAlignment, widgets.canvasRootSlot) != originalHorizontal_ &&
+            MainMapLayout::Read(MainMapLayout::OverlaySlotHorizontalAlignment, widgets.canvasRootSlot) != SDK::EHorizontalAlignment::HAlign_Fill)
             return false;
-        if (widgets.canvasRootSlot->VerticalAlignment != originalVertical_ &&
-            widgets.canvasRootSlot->VerticalAlignment != SDK::EVerticalAlignment::VAlign_Fill)
+        if (MainMapLayout::Read(MainMapLayout::OverlaySlotVerticalAlignment, widgets.canvasRootSlot) != originalVertical_ &&
+            MainMapLayout::Read(MainMapLayout::OverlaySlotVerticalAlignment, widgets.canvasRootSlot) != SDK::EVerticalAlignment::VAlign_Fill)
             return false;
 
         SlotState* states[] = {&legend_, &frame_, &map_, &zoom_, &buttons_};
@@ -376,21 +389,21 @@ namespace MainMapBuildingLayout
         {
             const auto layout = slots[index]->GetLayout();
             const auto& expected = expanded_ ? states[index]->applied : states[index]->original;
-            if (!SamePoint({layout.Offsets.Left, layout.Offsets.Top}, expected.position) ||
+            if (!SamePoint({MainMapLayout::Read(MainMapLayout::MarginLeft, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout)), MainMapLayout::Read(MainMapLayout::MarginTop, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))}, expected.position) ||
                 ((index == 1 || index == 2 || index == 4) &&
-                    !SamePoint({layout.Offsets.Right, layout.Offsets.Bottom}, expected.size)))
+                    !SamePoint({MainMapLayout::Read(MainMapLayout::MarginRight, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout)), MainMapLayout::Read(MainMapLayout::MarginBottom, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))}, expected.size)))
                 return false;
         }
         if (!SamePoint(widgets.legendSlot->GetAlignment(),
                 expanded_ ? legend_.applied.alignment : legend_.original.alignment))
             return false;
 
-        if (widgets.canvasRootSlot->HorizontalAlignment != SDK::EHorizontalAlignment::HAlign_Fill)
+        if (MainMapLayout::Read(MainMapLayout::OverlaySlotHorizontalAlignment, widgets.canvasRootSlot) != SDK::EHorizontalAlignment::HAlign_Fill)
             widgets.canvasRootSlot->SetHorizontalAlignment(SDK::EHorizontalAlignment::HAlign_Fill);
-        if (widgets.canvasRootSlot->VerticalAlignment != SDK::EVerticalAlignment::VAlign_Fill)
+        if (MainMapLayout::Read(MainMapLayout::OverlaySlotVerticalAlignment, widgets.canvasRootSlot) != SDK::EVerticalAlignment::VAlign_Fill)
             widgets.canvasRootSlot->SetVerticalAlignment(SDK::EVerticalAlignment::VAlign_Fill);
-        if (widgets.canvasRootSlot->HorizontalAlignment != SDK::EHorizontalAlignment::HAlign_Fill ||
-            widgets.canvasRootSlot->VerticalAlignment != SDK::EVerticalAlignment::VAlign_Fill)
+        if (MainMapLayout::Read(MainMapLayout::OverlaySlotHorizontalAlignment, widgets.canvasRootSlot) != SDK::EHorizontalAlignment::HAlign_Fill ||
+            MainMapLayout::Read(MainMapLayout::OverlaySlotVerticalAlignment, widgets.canvasRootSlot) != SDK::EVerticalAlignment::VAlign_Fill)
             return false;
 
         return WritePosition(widgets.legendSlot, legend_, plan.legendPosition) &&
@@ -404,10 +417,12 @@ namespace MainMapBuildingLayout
             WriteSize(widgets.buttonsSlot, buttons_, plan.buttonsSize);
     }
 
-    /** Restores the owned fields of one slot without replacing unrelated properties. */
+    /** Restores live slot fields. Destroying slots have no layout left to restore. */
     bool BuildingMapLayout::RestoreSlot(SDK::UCanvasPanelSlot* slot, SlotState& state)
     {
-        if (!IsLiveObject(slot) || !IsLiveObject(state.widget) || slot->Content != state.widget)
+        if (IsBeingDestroyed(slot))
+            return true;
+        if (!IsLiveObject(slot) || !IsLiveObject(state.widget) || MainMapLayout::Read(MainMapLayout::PanelSlotContent, slot) != state.widget)
         {
             if (reportRestoreDiagnostics_)
                 LOG_WARN("MainMap ExpandedMap restore failure slot=%s validation=slot-widget-relationship slotState=%s widgetState=%s slot=%p widget=%p",
@@ -428,20 +443,20 @@ namespace MainMapBuildingLayout
             return true;
 
         auto layout = slot->GetLayout();
-        const SDK::FVector2D current{layout.Offsets.Left, layout.Offsets.Top};
+        const SDK::FVector2D current{MainMapLayout::Read(MainMapLayout::MarginLeft, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout)), MainMapLayout::Read(MainMapLayout::MarginTop, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))};
         if (SamePoint(current, state.applied.position))
         {
             slot->SetPosition(state.original.position);
             layout = slot->GetLayout();
         }
-        const SDK::FVector2D readback{layout.Offsets.Left, layout.Offsets.Top};
+        const SDK::FVector2D readback{MainMapLayout::Read(MainMapLayout::MarginLeft, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout)), MainMapLayout::Read(MainMapLayout::MarginTop, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))};
         if (!SamePoint(readback, state.original.position))
         {
             if (reportRestoreDiagnostics_)
                 LOG_WARN("MainMap ExpandedMap restore failure slot=%s property=position objectState=available validation=%s current=(%.3f,%.3f) original=(%.3f,%.3f) lastApplied=(%.3f,%.3f)",
                     state.name, SamePoint(current, state.applied.position) ? "setter-readback-differs-from-original" : "current-conflicts-with-last-write",
-                    readback.X, readback.Y, state.original.position.X, state.original.position.Y,
-                    state.applied.position.X, state.applied.position.Y);
+                    MainMapLayout::X(readback), MainMapLayout::Y(readback), MainMapLayout::X(state.original.position), MainMapLayout::Y(state.original.position),
+                    MainMapLayout::X(state.applied.position), MainMapLayout::Y(state.applied.position));
             return false;
         }
         state.applied.position = state.original.position;
@@ -456,20 +471,20 @@ namespace MainMapBuildingLayout
             return true;
 
         auto layout = slot->GetLayout();
-        const SDK::FVector2D current{layout.Offsets.Right, layout.Offsets.Bottom};
+        const SDK::FVector2D current{MainMapLayout::Read(MainMapLayout::MarginRight, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout)), MainMapLayout::Read(MainMapLayout::MarginBottom, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))};
         if (SamePoint(current, state.applied.size))
         {
             slot->SetSize(state.original.size);
             layout = slot->GetLayout();
         }
-        const SDK::FVector2D readback{layout.Offsets.Right, layout.Offsets.Bottom};
+        const SDK::FVector2D readback{MainMapLayout::Read(MainMapLayout::MarginRight, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout)), MainMapLayout::Read(MainMapLayout::MarginBottom, &MainMapLayout::Read(MainMapLayout::AnchorDataOffsets, &layout))};
         if (!SamePoint(readback, state.original.size))
         {
             if (reportRestoreDiagnostics_)
                 LOG_WARN("MainMap ExpandedMap restore failure slot=%s property=size objectState=available validation=%s current=(%.3f,%.3f) original=(%.3f,%.3f) lastApplied=(%.3f,%.3f)",
                     state.name, SamePoint(current, state.applied.size) ? "setter-readback-differs-from-original" : "current-conflicts-with-last-write",
-                    readback.X, readback.Y, state.original.size.X, state.original.size.Y,
-                    state.applied.size.X, state.applied.size.Y);
+                    MainMapLayout::X(readback), MainMapLayout::Y(readback), MainMapLayout::X(state.original.size), MainMapLayout::Y(state.original.size),
+                    MainMapLayout::X(state.applied.size), MainMapLayout::Y(state.applied.size));
             return false;
         }
         state.applied.size = state.original.size;
@@ -492,8 +507,8 @@ namespace MainMapBuildingLayout
             if (reportRestoreDiagnostics_)
                 LOG_WARN("MainMap ExpandedMap restore failure slot=%s property=alignment objectState=available validation=%s current=(%.3f,%.3f) original=(%.3f,%.3f) lastApplied=(%.3f,%.3f)",
                     state.name, SamePoint(current, state.applied.alignment) ? "setter-readback-differs-from-original" : "current-conflicts-with-last-write",
-                    readback.X, readback.Y, state.original.alignment.X, state.original.alignment.Y,
-                    state.applied.alignment.X, state.applied.alignment.Y);
+                    MainMapLayout::X(readback), MainMapLayout::Y(readback), MainMapLayout::X(state.original.alignment), MainMapLayout::Y(state.original.alignment),
+                    MainMapLayout::X(state.applied.alignment), MainMapLayout::Y(state.applied.alignment));
             return false;
         }
         state.alignmentOwned = false;
@@ -526,10 +541,12 @@ namespace MainMapBuildingLayout
         return restored;
     }
 
-    /** Restores root alignments and reports conflicts or setter readback failures. */
+    /** Restores live root alignments and reports conflicts or setter readback failures. */
     bool BuildingMapLayout::RestoreRootAlignment()
     {
         auto* rootSlot = static_cast<SDK::UOverlaySlot*>(canvasRootSlot_.Get());
+        if (IsBeingDestroyed(rootSlot))
+            return true;
         if (!IsLiveObject(rootSlot))
         {
             if (reportRestoreDiagnostics_)
@@ -537,31 +554,31 @@ namespace MainMapBuildingLayout
                     GetObjectFailure(canvasRootSlot_.Get()), canvasRootSlot_.Get());
             return false;
         }
-        if (rootSlot->HorizontalAlignment == SDK::EHorizontalAlignment::HAlign_Fill)
+        if (MainMapLayout::Read(MainMapLayout::OverlaySlotHorizontalAlignment, rootSlot) == SDK::EHorizontalAlignment::HAlign_Fill)
         {
             rootSlot->SetHorizontalAlignment(originalHorizontal_);
-            if (rootSlot->HorizontalAlignment != originalHorizontal_ && reportRestoreDiagnostics_)
+            if (MainMapLayout::Read(MainMapLayout::OverlaySlotHorizontalAlignment, rootSlot) != originalHorizontal_ && reportRestoreDiagnostics_)
                 LOG_WARN("MainMap ExpandedMap restore failure root property=horizontal-alignment objectState=available validation=setter-readback-differs-from-original current=%u original=%u lastApplied=%u",
-                    static_cast<unsigned>(rootSlot->HorizontalAlignment), static_cast<unsigned>(originalHorizontal_),
+                    static_cast<unsigned>(MainMapLayout::Read(MainMapLayout::OverlaySlotHorizontalAlignment, rootSlot)), static_cast<unsigned>(originalHorizontal_),
                     static_cast<unsigned>(SDK::EHorizontalAlignment::HAlign_Fill));
         }
-        if (rootSlot->VerticalAlignment == SDK::EVerticalAlignment::VAlign_Fill)
+        if (MainMapLayout::Read(MainMapLayout::OverlaySlotVerticalAlignment, rootSlot) == SDK::EVerticalAlignment::VAlign_Fill)
         {
             rootSlot->SetVerticalAlignment(originalVertical_);
-            if (rootSlot->VerticalAlignment != originalVertical_ && reportRestoreDiagnostics_)
+            if (MainMapLayout::Read(MainMapLayout::OverlaySlotVerticalAlignment, rootSlot) != originalVertical_ && reportRestoreDiagnostics_)
                 LOG_WARN("MainMap ExpandedMap restore failure root property=vertical-alignment objectState=available validation=setter-readback-differs-from-original current=%u original=%u lastApplied=%u",
-                    static_cast<unsigned>(rootSlot->VerticalAlignment), static_cast<unsigned>(originalVertical_),
+                    static_cast<unsigned>(MainMapLayout::Read(MainMapLayout::OverlaySlotVerticalAlignment, rootSlot)), static_cast<unsigned>(originalVertical_),
                     static_cast<unsigned>(SDK::EVerticalAlignment::VAlign_Fill));
         }
-        const bool restored = rootSlot->HorizontalAlignment == originalHorizontal_ &&
-            rootSlot->VerticalAlignment == originalVertical_;
+        const bool restored = MainMapLayout::Read(MainMapLayout::OverlaySlotHorizontalAlignment, rootSlot) == originalHorizontal_ &&
+            MainMapLayout::Read(MainMapLayout::OverlaySlotVerticalAlignment, rootSlot) == originalVertical_;
         if (!restored)
         {
             if (reportRestoreDiagnostics_)
                 LOG_WARN("MainMap ExpandedMap restore failure root property=alignment objectState=available validation=current-conflicts-with-last-write horizontal=%u originalHorizontal=%u lastHorizontal=%u vertical=%u originalVertical=%u lastVertical=%u",
-                    static_cast<unsigned>(rootSlot->HorizontalAlignment), static_cast<unsigned>(originalHorizontal_),
+                    static_cast<unsigned>(MainMapLayout::Read(MainMapLayout::OverlaySlotHorizontalAlignment, rootSlot)), static_cast<unsigned>(originalHorizontal_),
                     static_cast<unsigned>(SDK::EHorizontalAlignment::HAlign_Fill),
-                    static_cast<unsigned>(rootSlot->VerticalAlignment), static_cast<unsigned>(originalVertical_),
+                    static_cast<unsigned>(MainMapLayout::Read(MainMapLayout::OverlaySlotVerticalAlignment, rootSlot)), static_cast<unsigned>(originalVertical_),
                     static_cast<unsigned>(SDK::EVerticalAlignment::VAlign_Fill));
         }
 
@@ -660,10 +677,14 @@ namespace MainMapBuildingLayout
         }
 
         const auto mapSize = SDK::USlateBlueprintLibrary::GetLocalSize(
-            static_cast<SDK::UWidget*>(capturedWidgets_.mapSlot->Content)->GetCachedGeometry());
+            static_cast<SDK::UWidget*>(MainMapLayout::Read(MainMapLayout::PanelSlotContent, capturedWidgets_.mapSlot))->GetCachedGeometry());
         const SDK::FVector2D expectedMapSize = map_.applied.size;
         if (SamePoint(liveSize, settlingSize_) && SamePoint(mapSize, expectedMapSize))
         {
+#if defined(_DEBUG)
+            LOG_INFO("MainMap expanded layout: event=settled menu=%p map-size=(%.2f,%.2f)",
+                static_cast<void*>(menu), MainMapLayout::X(mapSize), MainMapLayout::Y(mapSize));
+#endif
             waitingForSlate_ = false;
             lastAvailable_ = liveSize;
             expanded_ = true;
@@ -674,6 +695,11 @@ namespace MainMapBuildingLayout
 
         failedMenu_ = menu;
         const bool restored = Restore();
+#if defined(_DEBUG)
+        LOG_INFO("MainMap expanded layout: event=settlement-timeout menu=%p map-size=(%.2f,%.2f) expected=(%.2f,%.2f) restored=%u",
+            static_cast<void*>(menu), MainMapLayout::X(mapSize), MainMapLayout::Y(mapSize), MainMapLayout::X(expectedMapSize), MainMapLayout::Y(expectedMapSize),
+            restored ? 1u : 0u);
+#endif
         expanded_ = false;
         waitingForSlate_ = false;
         if (!restored)
@@ -686,8 +712,8 @@ namespace MainMapBuildingLayout
         SDK::UCrUW_MapMenu* menu, const SDK::FVector2D& liveSize)
     {
         if (!expanded_ &&
-            (capturedWidgets_.canvasRootSlot->HorizontalAlignment != originalHorizontal_ ||
-                capturedWidgets_.canvasRootSlot->VerticalAlignment != originalVertical_))
+            (MainMapLayout::Read(MainMapLayout::OverlaySlotHorizontalAlignment, capturedWidgets_.canvasRootSlot) != originalHorizontal_ ||
+                MainMapLayout::Read(MainMapLayout::OverlaySlotVerticalAlignment, capturedWidgets_.canvasRootSlot) != originalVertical_))
         {
             failedMenu_ = menu;
             return UpdateResult::Ready;
@@ -717,6 +743,10 @@ namespace MainMapBuildingLayout
         }
 
         settlingSize_ = plan.available;
+#if defined(_DEBUG)
+        LOG_INFO("MainMap expanded layout: event=applied menu=%p allotted=(%.2f,%.2f) expected-map=(%.2f,%.2f)",
+            static_cast<void*>(menu), MainMapLayout::X(liveSize), MainMapLayout::Y(liveSize), MainMapLayout::X(plan.mapSize), MainMapLayout::Y(plan.mapSize));
+#endif
         if (!settlementAlreadyPending)
             settlementDeadline_ = std::chrono::steady_clock::now() + kSlateSettlement;
         waitingForSlate_ = true;
@@ -743,7 +773,7 @@ namespace MainMapBuildingLayout
             return UpdateResult::Ready;
         }
 
-        if (!std::isfinite(liveSize.X) || !std::isfinite(liveSize.Y) || liveSize.X <= 0 || liveSize.Y <= 0)
+        if (!std::isfinite(MainMapLayout::X(liveSize)) || !std::isfinite(MainMapLayout::Y(liveSize)) || MainMapLayout::X(liveSize) <= 0 || MainMapLayout::Y(liveSize) <= 0)
             return UpdateResult::Ready;
         if (waitingForSlate_)
             return WaitForSlate(menu, liveSize);
@@ -776,9 +806,9 @@ namespace MainMapBuildingLayout
         if (expanded && failedMenu_ == menu)
             return UpdateResult::Ready;
 
-        if (captured_ && (capturedWidgets_.tree->Outer != menu || menu->WidgetTree != capturedWidgets_.tree ||
-            menu->MapMenuLegend != legend_.widget || menu->MapMenuZoomSlider != zoom_.widget ||
-            menu->MapMenuMapArea != map_.widget))
+        if (captured_ && (MainMapLayout::Read(MainMapLayout::OuterPrivate, capturedWidgets_.tree) != menu || MainMapLayout::Read(MainMapLayout::UserWidgetTree, menu) != capturedWidgets_.tree ||
+            MainMapLayout::Read(MainMapLayout::MapMenuLegend, menu) != legend_.widget || MainMapLayout::Read(MainMapLayout::MapMenuZoomSlider, menu) != zoom_.widget ||
+            MainMapLayout::Read(MainMapLayout::MapMenuMapArea, menu) != map_.widget))
         {
             if (!RestoreAndRelease())
             {
